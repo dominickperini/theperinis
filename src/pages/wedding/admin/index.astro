@@ -1,8 +1,9 @@
 ---
 import Layout from '../../../layouts/Layout.astro';
 import { isAdmin } from '../../../lib/auth';
-import { backfill, getSettings, listParties, stats, type Party } from '../../../lib/guests';
+import { backfill, getSettings, linkedParties, listParties, stats, type Party } from '../../../lib/guests';
 import { listAddresses, type Address } from '../../../lib/addresses';
+import { recentChanges, type LogEntry } from '../../../lib/adminlog';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store');
@@ -10,13 +11,19 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 const admin = isAdmin(Astro.cookies);
 const msg = Astro.url.searchParams.get('msg');
 const keyError = Astro.url.searchParams.get('error') === 'key';
+// The rows that the last action changed. They get a mark.
+const changed = new Set((Astro.url.searchParams.get('hl') ?? '').split(',').filter(Boolean));
 
 let parties: Party[] = [];
 let s = stats([], { capacity: 0 });
 let next: Party[] = [];
 let addresses = new Map<string, Address>();
+let linked = new Map<string, Party[]>();
+let log: LogEntry[] = [];
 if (admin) {
   parties = await listParties();
+  linked = await linkedParties();
+  log = await recentChanges(40);
   addresses = new Map((await listAddresses()).map((a) => [a.code, a]));
   s = stats(parties, await getSettings());
   next = s.aNotInvited === 0 ? backfill(parties, s.open) : [];
@@ -34,17 +41,42 @@ const invited = parties.filter((p) => p.status !== 'not_invited').length;
 // Names that guests added on the address form, which we did not check yet.
 const toCheck = parties.filter((p) => p.addedByGuest && !p.reviewedAt);
 const oneLine = (a: Address) => [a.line1, a.line2, a.city, [a.region, a.postal].filter(Boolean).join(' '), a.country === 'United States' ? '' : a.country].filter(Boolean).join(', ');
-const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
+// Dates and times in Colorado time (the server clock is UTC).
+const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Denver' }) : '');
+const when = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Denver' });
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const rsvpText = (p: Party) =>
   ({ not_invited: '', invited: 'Waiting', attending: `Yes · ${p.attending}`, declined: 'No' })[p.status];
+const membersOf = (p: Party) => linked.get(p.code) ?? [];
 // What the "Change" window needs for one invitation.
 const rowData = (p: Party) =>
   JSON.stringify({
     code: p.code, name: p.name, email: p.email, phone: p.phone ?? '', list: p.list, seats: p.seats,
     reply: p.status === 'not_invited' ? 'not_invited' : p.status === 'invited' ? 'waiting' : p.status === 'declined' ? '0' : String(p.attending),
     addressLink: addressLink(p), rsvpLink: link(p), hasAddress: addresses.has(p.code),
+    plusOne: !!p.plusOne,
+    members: membersOf(p).map((m) => ({ code: m.code, name: m.name, seats: m.seats })),
+    address: addresses.has(p.code)
+      ? (({ name, line1, line2, city, region, postal, country }) => ({ envelope: name, line1, line2, city, region, postal, country }))(addresses.get(p.code)!)
+      : null,
   });
+// Words for the filter buttons above the lists.
+const flags = (p: Party) =>
+  [
+    !p.email && !p.phone && 'nocontact',
+    !p.stdSentAt && 'nostd',
+    !addresses.has(p.code) && 'noaddr',
+    p.plusOne && 'plus',
+    membersOf(p).length > 0 && 'linked',
+  ].filter(Boolean).join(' ');
+const has = (flag: string) => parties.filter((p) => flags(p).split(' ').includes(flag)).length;
+const filters = [
+  { id: 'nocontact', label: 'No email or phone', n: has('nocontact') },
+  { id: 'nostd', label: 'Save the date not sent', n: has('nostd') },
+  { id: 'noaddr', label: 'No address', n: has('noaddr') },
+  { id: 'plus', label: 'With a +1', n: has('plus') },
+  { id: 'linked', label: 'Linked', n: has('linked') },
+].filter((f) => f.n > 0);
 const aToInvite = aParties.filter((p) => p.status === 'not_invited');
 const lists = [
   { id: 'A', title: 'A list', note: 'These guests get the first invitations.', parties: aParties },
@@ -83,7 +115,12 @@ const lists = [
             </div>
           </div>
 
-          {msg && <p class="card notice" role="status">{msg}</p>}
+          {msg && (
+            <p class="toast" role="status" data-toast>
+              <span>{msg}</span>
+              <button type="button" class="link" data-toast-close aria-label="Close this message">Close</button>
+            </p>
+          )}
 
           <section class="card">
             <h2>Steps</h2>
@@ -170,8 +207,23 @@ const lists = [
           )}
 
           {parties.length > 0 && (
-            <div class="find">
-              <input type="search" placeholder="Find a name" aria-label="Find a name in the lists" data-find />
+            <div class="tools">
+              <div class="find">
+                <input type="search" placeholder="Find a name" aria-label="Find a name in the lists" data-find />
+                {filters.length > 0 && (
+                  <div class="filters" role="group" aria-label="Show only">
+                    <button type="button" class="pill" data-filter="" aria-pressed="true">All {parties.length}</button>
+                    {filters.map((f) => (
+                      <button type="button" class="pill" data-filter={f.id} aria-pressed="false">{f.label} {f.n}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <p class="muted small how">
+                Click a row to change it. <strong>+1</strong> gives or removes one seat for a guest.{' '}
+                <strong>→ A</strong> and <strong>→ B</strong> move the invitation to the other list.
+                To link people into one party, tick their names.
+              </p>
             </div>
           )}
 
@@ -187,27 +239,36 @@ const lists = [
                 <table class="guests">
                   <thead>
                     <tr>
+                      <th><span class="sr">Select</span></th>
                       <th>Name</th>
                       <th>Seats</th>
                       <th>Save the date</th>
                       <th>Address</th>
                       <th>RSVP</th>
-                      <th><span class="sr">Change</span></th>
+                      <th><span class="sr">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
                     {l.parties.map((p) => (
-                      <tr class={p.status} data-party={rowData(p)}>
-                        <td class="name">
+                      <tr class:list={[p.status, changed.has(p.code) && 'changed']} data-code={p.code} data-flags={flags(p)} data-party={rowData(p)}>
+                        <td class="pick"><input type="checkbox" data-pick aria-label={`Select ${p.name}`} /></td>
+                        <td class="name" data-focus="name">
                           <strong>{p.name}</strong>
+                          {p.plusOne && <span class="tag plus" title="One seat is for a guest that this person brings">+1</span>}
+                          {membersOf(p).length > 0 && <span class="tag" title={`Linked: ${membersOf(p).map((m) => m.name).join('; ')}`}>Linked {membersOf(p).length + 1}</span>}
+                          {changed.has(p.code) && <span class="tag new">Changed</span>}
                           {p.addedByGuest && <span class="muted small"> (added by guest)</span>}
-                          <div class="muted small">{[p.email, p.phone].filter(Boolean).join(' · ') || 'No email or phone'}</div>
+                          <div class="muted small" data-focus="phone">{[p.email, p.phone].filter(Boolean).join(' · ') || 'No email or phone'}</div>
                         </td>
-                        <td data-label="Seats">{p.seats}</td>
+                        <td data-label="Seats" data-focus="seats">{p.seats}</td>
                         <td data-label="Save the date" class:list={[!p.stdSentAt && 'empty']}>{p.stdSentAt ? <span class="have">Sent {fmt(p.stdSentAt)}</span> : <span class="none">—</span>}</td>
-                        <td data-label="Address" class:list={['addr', !addresses.has(p.code) && 'empty']}>{addresses.has(p.code) ? oneLine(addresses.get(p.code)!) : <span class="none">—</span>}</td>
-                        <td data-label="RSVP" class:list={[!rsvpText(p) && 'empty']}>{rsvpText(p) ? <span class="status">{rsvpText(p)}</span> : <span class="none">—</span>}</td>
-                        <td class="act"><button type="button" class="link" data-change>Change</button></td>
+                        <td data-label="Address" data-focus="line1" class:list={['addr', !addresses.has(p.code) && 'empty']}>{addresses.has(p.code) ? oneLine(addresses.get(p.code)!) : <span class="none">—</span>}</td>
+                        <td data-label="RSVP" data-focus="reply" class:list={[!rsvpText(p) && 'empty']}>{rsvpText(p) ? <span class="status">{rsvpText(p)}</span> : <span class="none">—</span>}</td>
+                        <td class="act">
+                          <button type="button" class="pill" data-plus aria-pressed={p.plusOne ? 'true' : 'false'} aria-label={p.plusOne ? `Remove the +1 from ${p.name}` : `Give ${p.name} a +1`} title={p.plusOne ? 'Remove the +1 (one seat less)' : 'Give a +1 (one more seat)'}>+1</button>
+                          <button type="button" class="pill" data-move={l.id === 'A' ? 'B' : 'A'} aria-label={`Move ${p.name} to the ${l.id === 'A' ? 'B' : 'A'} list`} title={`Move to the ${l.id === 'A' ? 'B' : 'A'} list`}>→ {l.id === 'A' ? 'B' : 'A'}</button>
+                          <button type="button" class="pill" data-change>Change</button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -216,14 +277,40 @@ const lists = [
             </section>
           ))}
 
+          <div class="bulk" data-bulk hidden role="region" aria-label="Selected names">
+            <strong data-bulk-count>0 selected</strong>
+            <button type="button" class="button" data-bulk-link>Link into one party</button>
+            <button type="button" class="pill" data-bulk-move="A">→ A list</button>
+            <button type="button" class="pill" data-bulk-move="B">→ B list</button>
+            <button type="button" class="link" data-bulk-clear>Clear</button>
+          </div>
+          <form id="quick" method="post" action="/api/admin" hidden></form>
+
+          {log.length > 0 && (
+            <section class="card" id="changes">
+              <h2>Recent changes <small class="muted">newest first</small></h2>
+              <ol class="log">
+                {log.slice(0, 6).map((e) => <li><time datetime={e.at}>{when(e.at)}</time><span>{e.text}</span></li>)}
+              </ol>
+              {log.length > 6 && (
+                <details class="more">
+                  <summary>Show {log.length - 6} more</summary>
+                  <ol class="log">
+                    {log.slice(6).map((e) => <li><time datetime={e.at}>{when(e.at)}</time><span>{e.text}</span></li>)}
+                  </ol>
+                </details>
+              )}
+            </section>
+          )}
+
           <dialog class="change" id="change" aria-labelledby="change-title">
             <form method="post" action="/api/admin" class="change-form">
               <input type="hidden" name="action" value="edit" />
               <input type="hidden" name="code" />
               <h2 id="change-title">Change this invitation</h2>
               <label class="full">Names <input name="name" required maxlength="200" /></label>
-              <label>Email <input name="email" type="email" /></label>
-              <label>Phone <input name="phone" type="tel" /></label>
+              <label class="stack">Email <input name="email" type="email" autocomplete="off" /></label>
+              <label class="stack">Phone <input name="phone" type="tel" autocomplete="off" /></label>
               <label>List
                 <select name="list">
                   <option value="A">A list</option>
@@ -235,6 +322,19 @@ const lists = [
                 <select name="reply"></select>
                 <span class="muted small hint">Change this only when you mail the invitations (step 4), or when a guest gave you the reply directly.</span>
               </label>
+              <div class="full members" data-members hidden>
+                <h3>Linked into this party</h3>
+                <ul></ul>
+                <p class="muted small">Unlink makes that name a separate invitation again, with its own seats.</p>
+              </div>
+              <h3 class="full sub">Mailing address</h3>
+              <label class="full">Street address <input name="line1" maxlength="200" autocomplete="off" /></label>
+              <label>Apartment, suite, or unit <input name="line2" maxlength="200" autocomplete="off" /></label>
+              <label>City <input name="city" maxlength="100" autocomplete="off" /></label>
+              <label>State <input name="region" maxlength="100" autocomplete="off" /></label>
+              <label>ZIP code <input name="postal" maxlength="20" autocomplete="off" /></label>
+              <label>Country <input name="country" maxlength="100" autocomplete="off" placeholder="United States" /></label>
+              <label>Name on the envelope <input name="envelope" maxlength="200" autocomplete="off" /></label>
               <p class="full small copies">
                 <button type="button" class="link copy" data-copy-key="addressLink">Copy the address link</button>
                 <button type="button" class="link copy" data-copy-key="rsvpLink">Copy the RSVP link</button>
@@ -412,17 +512,41 @@ const lists = [
   }
   input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-  /* The lists: plain rows. All changes are in the "Change" window. */
-  .find { margin: 24px 0 12px; }
-  .find input { width: min(100%, 320px); }
+  /* Small buttons with a line around them: row actions and filters. A pressed one is full. */
+  .pill {
+    font: inherit; font-size: 0.8rem; line-height: 1; padding: 6px 9px; border: 1px solid var(--line); border-radius: 0;
+    background: none; color: var(--text); cursor: pointer; white-space: nowrap;
+  }
+  .pill:hover { border-color: var(--text); }
+  .pill[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  .tag {
+    display: inline-block; margin-left: 6px; padding: 2px 6px; font-size: 0.68rem; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase;
+    border: 1px solid var(--line); color: var(--muted); vertical-align: 0.1em; white-space: nowrap;
+  }
+  .tag.plus { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  .tag.new { border-color: var(--accent); color: var(--accent); }
+
+  /* The lists: rows of facts, with three small actions. All other changes are in the "Change" window. */
+  .tools { margin: 24px 0 12px; display: grid; gap: 10px; }
+  .find { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+  .find input { width: min(100%, 260px); }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  .how { margin: 0; }
+  .how strong { color: var(--text); font-weight: 600; }
   .guests { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
   .guests th, .guests td { text-align: left; padding: 11px 12px 11px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
   .guests th { font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.1em; font-size: 0.68rem; font-weight: 500; color: var(--muted); white-space: nowrap; padding-bottom: 8px; }
   .guests tbody tr:last-child td { border-bottom: 0; }
+  .guests tbody tr { cursor: pointer; }
   .guests tbody tr:hover td { background: color-mix(in srgb, var(--text) 3%, transparent); }
+  .guests tbody tr.picked td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .guests tbody tr.changed td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  .guests .pick { width: 30px; padding-left: 8px; }
+  .guests .pick input { width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
   .guests .name strong { font-weight: 500; }
   .guests .addr { max-width: 30ch; color: var(--muted); font-size: 0.9rem; }
   .guests .act { text-align: right; padding-right: 0; white-space: nowrap; }
+  .guests .act .pill + .pill { margin-left: 4px; }
   .guests tr.declined .name strong { color: var(--muted); }
   .guests tr[hidden] { display: none; }
   .none { color: color-mix(in srgb, var(--muted) 55%, transparent); }
@@ -433,16 +557,75 @@ const lists = [
     .guests tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
     .guests tbody tr:last-child { border-bottom: 0; }
     .guests td { display: block; border: 0; padding: 0; font-size: 0.9rem; }
-    .guests td.name { flex: 1 1 60%; order: 1; }
-    .guests td.act { order: 2; }
+    /* The tick box is at the left of the block. All the lines start after it. */
+    .guests tbody tr { position: relative; padding-left: 34px; }
+    .guests td.pick { position: absolute; left: 0; top: 10px; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; }
+    .guests .pick input { margin: 0; }
+    .guests td.name { flex: 1 1 100%; order: 1; }
     .guests td[data-label] { order: 3; color: var(--muted); max-width: none; }
+    .guests td.act { order: 4; flex-basis: 100%; text-align: left; padding-top: 6px; }
+    .guests .act .pill { padding: 8px 12px; }
+    .guests tbody tr.changed td:first-child { box-shadow: none; }
+    .guests tbody tr.changed { box-shadow: inset 3px 0 0 var(--accent); }
+    .guests tbody tr.picked { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .guests tbody tr.picked td, .guests tbody tr:hover td { background: none; }
     .guests td[data-label]::before { content: attr(data-label) ': '; }
     .guests td.addr { flex-basis: 100%; }
     .guests td.empty { display: none; }
   }
 
+  /* The bar for the names that are ticked. It stays at the bottom of the screen. */
+  .bulk {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 20;
+    display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: center;
+    width: max-content; max-width: calc(100vw - 24px); padding: 12px 18px;
+    background: var(--text); color: var(--bg);
+  }
+  .bulk[hidden] { display: none; }
+  .bulk .button { background: var(--accent); color: var(--bg); padding: 9px 14px; }
+  .bulk .button[disabled] { opacity: 0.45; cursor: default; }
+  .bulk .pill { color: var(--bg); border-color: color-mix(in srgb, var(--bg) 45%, transparent); }
+  .bulk .pill:hover { border-color: var(--bg); }
+  .bulk .link { color: var(--bg); }
+
+  /* The message for the last action. It stays in view until you close it. */
+  .toast {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 19; margin: 0;
+    display: flex; gap: 16px; align-items: baseline; width: max-content; max-width: min(720px, calc(100vw - 24px));
+    padding: 12px 16px; background: var(--surface); border: 1px solid var(--accent); box-shadow: inset 4px 0 0 var(--accent);
+    font-size: 0.95rem;
+  }
+  .toast[hidden] { display: none; }
+  .toast .link { flex: none; font-size: 0.85rem; }
+
+  @media (max-width: 760px) {
+    .bulk, .toast { left: 12px; right: 12px; bottom: 12px; transform: none; width: auto; max-width: none; }
+  }
+
+  /* The record of changes. */
+  .log { list-style: none; margin: 0; padding: 0; font-size: 0.92rem; }
+  .log li { display: grid; grid-template-columns: 9.5em 1fr; gap: 4px 16px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .log li:first-child { border-top: 0; padding-top: 0; }
+  .log time { color: var(--muted); font-size: 0.85rem; }
+  .more { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .more summary { cursor: pointer; font-size: 0.9rem; color: var(--muted); }
+  .more .log { margin-top: 10px; }
+  @media (max-width: 560px) { .log li { grid-template-columns: 1fr; gap: 0; } }
+
   /* The "Change" window. */
-  .change { width: min(560px, calc(100vw - 32px)); padding: 28px; border: 1px solid var(--text); background: var(--surface); color: var(--text); }
+  .change { width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 28px; border: 1px solid var(--text); background: var(--surface); color: var(--text); }
+  @media (max-width: 560px) {
+    .change { padding: 20px 16px; }
+    .change-form .stack { grid-column: 1 / -1; }
+  }
+  .change .sub { margin: 10px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+  .members { padding: 12px 14px; border: 1px solid var(--line); }
+  .members ul { list-style: none; margin: 6px 0; padding: 0; }
+  /* The script makes these lines, so they do not have the style mark of this page. */
+  .members :global(li) { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 4px 0; font-size: 0.95rem; }
+  .members :global(button) { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-dark); text-decoration: underline; cursor: pointer; flex: none; }
+  .members p { margin: 0; }
+  .members[hidden] { display: none; }
   .change::backdrop { background: color-mix(in srgb, var(--text) 45%, transparent); }
   .change h2 { grid-column: 1 / -1; margin: 0 0 4px; font-size: 1.8rem; }
   .change-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
@@ -467,11 +650,39 @@ const lists = [
   .check-new { border-color: var(--accent); }
   .downloads { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .downloads span { margin-left: 8px; }
-  .notice { border-color: var(--accent); }
   .error { color: #8a3a28; margin: 0; }
 </style>
 
 <script>
+  // After an action, the page loads again. Keep the place on the page, so you stay at the row.
+  const PLACE = 'admin-place';
+  function keepPlace() {
+    try { sessionStorage.setItem(PLACE, String(window.scrollY)); } catch { /* No storage: the page starts at the top. */ }
+  }
+  const toast = document.querySelector<HTMLElement>('[data-toast]');
+  try {
+    const y = sessionStorage.getItem(PLACE);
+    sessionStorage.removeItem(PLACE);
+    if (y !== null && toast) {
+      document.documentElement.style.scrollBehavior = 'auto';
+      window.scrollTo(0, Number(y));
+      document.documentElement.style.scrollBehavior = '';
+    }
+  } catch { /* No storage. */ }
+  toast?.querySelector('[data-toast-close]')?.addEventListener('click', () => (toast.hidden = true));
+  // Take the message out of the address, so a reload does not show it again.
+  if (toast) history.replaceState(null, '', location.pathname + location.hash);
+
+  // One small form for the fast actions: +1, move to a list, link, unlink.
+  function quick(action: string, codes: string[], fields: Record<string, string> = {}) {
+    const f = document.querySelector<HTMLFormElement>('#quick');
+    if (!f) return;
+    const input = (name: string, value: string) => Object.assign(document.createElement('input'), { type: 'hidden', name, value });
+    f.replaceChildren(input('action', action), ...codes.map((c) => input('code', c)), ...Object.entries(fields).map(([k, v]) => input(k, v)));
+    keepPlace();
+    f.submit();
+  }
+
   // Copy buttons. A button in the "Change" window copies a link of the open invitation.
   let open: Record<string, string | number | boolean> = {};
   document.querySelectorAll<HTMLButtonElement>('.copy').forEach((btn) => {
@@ -492,6 +703,7 @@ const lists = [
       if (!confirm(form.dataset.confirm)) e.preventDefault();
     });
   });
+  document.querySelectorAll<HTMLFormElement>('form[action="/api/admin"]:not(#quick)').forEach((form) => form.addEventListener('submit', keepPlace));
 
   // The "Change" window: one form for all the data of one invitation.
   const dialog = document.querySelector<HTMLDialogElement>('#change');
@@ -514,14 +726,49 @@ const lists = [
       reply.value = lines.some(([v]) => v === value) ? value : String(n);
     };
     seats.addEventListener('change', () => fillReply(reply.value));
-    document.querySelectorAll<HTMLButtonElement>('[data-change]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        open = JSON.parse(btn.closest<HTMLElement>('tr')?.dataset.party ?? '{}');
-        for (const key of ['code', 'name', 'email', 'phone', 'list', 'seats']) field<HTMLInputElement>(key).value = String(open[key] ?? '');
-        fillReply(String(open.reply));
-        del.querySelector<HTMLInputElement>('[name="code"]')!.value = String(open.code);
-        del.dataset.confirm = `Delete the invitation for ${open.name}?${open.hasAddress ? ' This guest sent an address.' : ''}`;
-        dialog.showModal();
+    const members = dialog.querySelector<HTMLElement>('[data-members]')!;
+    // Open the window for one row. "focus" is the field to start in.
+    const openRow = (tr: HTMLElement, focus = '') => {
+      const data = JSON.parse(tr.dataset.party ?? '{}');
+      open = data;
+      for (const key of ['code', 'name', 'email', 'phone', 'list', 'seats']) field<HTMLInputElement>(key).value = String(data[key] ?? '');
+      for (const key of ['line1', 'line2', 'city', 'region', 'postal', 'country', 'envelope']) field<HTMLInputElement>(key).value = String(data.address?.[key] ?? '');
+      fillReply(String(data.reply));
+      // The names that are linked into this party, each with "Unlink".
+      const linked: { code: string; name: string; seats: number }[] = data.members ?? [];
+      members.hidden = linked.length === 0;
+      members.querySelector('ul')!.replaceChildren(
+        ...linked.map((m) => {
+          const li = document.createElement('li');
+          const name = document.createElement('span');
+          name.textContent = `${m.name} (${m.seats} ${m.seats === 1 ? 'seat' : 'seats'})`;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'link';
+          btn.textContent = 'Unlink';
+          btn.addEventListener('click', () => {
+            if (confirm(`Unlink ${m.name} from this party? It becomes a separate invitation again.`)) quick('unlink', [m.code]);
+          });
+          li.append(name, btn);
+          return li;
+        }),
+      );
+      del.querySelector<HTMLInputElement>('[name="code"]')!.value = String(data.code);
+      del.dataset.confirm =
+        `Delete the invitation for ${data.name}?` +
+        (linked.length ? ' The names that are linked into it are deleted too.' : '') +
+        (data.hasAddress ? ' This guest sent an address.' : '');
+      dialog.showModal();
+      const start = focus ? form.querySelector<HTMLElement>(`[name="${focus}"]`) : null;
+      start?.focus();
+    };
+    // A click on a row opens the window, in the field for the part that you clicked.
+    document.querySelectorAll<HTMLTableRowElement>('.guests tbody tr').forEach((tr) => {
+      tr.addEventListener('click', (e) => {
+        const target = e.target as HTMLElement;
+        if (target.closest('[data-change]')) return openRow(tr);
+        if (target.closest('button, input, a, .pick') || String(getSelection())) return;
+        openRow(tr, target.closest<HTMLElement>('[data-focus]')?.dataset.focus ?? '');
       });
     });
     del.addEventListener('submit', (e) => { if (!confirm(del.dataset.confirm)) e.preventDefault(); });
@@ -530,12 +777,74 @@ const lists = [
     dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
   }
 
-  // Find a name: hide the rows that do not match.
+  // Find a name and the filter buttons: hide the rows that do not match.
+  const rows = [...document.querySelectorAll<HTMLTableRowElement>('.guests tbody tr')];
   const find = document.querySelector<HTMLInputElement>('[data-find]');
-  find?.addEventListener('input', () => {
-    const q = find.value.trim().toLowerCase();
-    document.querySelectorAll<HTMLTableRowElement>('.guests tbody tr').forEach((tr) => {
-      tr.hidden = q !== '' && !(tr.querySelector('.name')?.textContent ?? '').toLowerCase().includes(q);
+  const filterButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-filter]')];
+  let flag = '';
+  const show = () => {
+    const q = (find?.value ?? '').trim().toLowerCase();
+    for (const tr of rows) {
+      const name = (tr.querySelector('.name')?.textContent ?? '').toLowerCase();
+      tr.hidden = (q !== '' && !name.includes(q)) || (flag !== '' && !(tr.dataset.flags ?? '').split(' ').includes(flag));
+    }
+  };
+  find?.addEventListener('input', show);
+  filterButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      flag = btn.dataset.filter ?? '';
+      filterButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      show();
     });
   });
+
+  // The row actions and the bar for ticked names post through one small form.
+  const bar = document.querySelector<HTMLElement>('[data-bulk]');
+  const picked = () => rows.filter((tr) => tr.querySelector<HTMLInputElement>('[data-pick]')?.checked);
+  const nameOf = (tr: HTMLElement) => String(JSON.parse(tr.dataset.party ?? '{}').name ?? '');
+  const refresh = () => {
+    const sel = picked();
+    rows.forEach((tr) => tr.classList.toggle('picked', sel.includes(tr)));
+    if (!bar) return;
+    bar.hidden = sel.length === 0;
+    if (toast && sel.length) toast.hidden = true;
+    bar.querySelector('[data-bulk-count]')!.textContent = `${sel.length} selected`;
+    const link = bar.querySelector<HTMLButtonElement>('[data-bulk-link]')!;
+    link.disabled = sel.length < 2;
+    link.title = sel.length < 2 ? 'Tick two or more names to link them' : '';
+  };
+  rows.forEach((tr) => {
+    tr.querySelector('[data-pick]')?.addEventListener('change', refresh);
+    // The area around the box ticks it too: it is easier to hit.
+    tr.querySelector('.pick')?.addEventListener('click', (e) => {
+      const box = tr.querySelector<HTMLInputElement>('[data-pick]')!;
+      if (e.target !== box) { box.checked = !box.checked; refresh(); }
+    });
+    tr.querySelector<HTMLButtonElement>('[data-plus]')?.addEventListener('click', (e) => {
+      const on = (e.currentTarget as HTMLElement).getAttribute('aria-pressed') !== 'true';
+      quick('plusone', [tr.dataset.code ?? ''], { on: on ? '1' : '0' });
+    });
+    tr.querySelector<HTMLButtonElement>('[data-move]')?.addEventListener('click', (e) => {
+      quick('move', [tr.dataset.code ?? ''], { list: (e.currentTarget as HTMLElement).dataset.move ?? 'B' });
+    });
+  });
+  bar?.querySelector('[data-bulk-clear]')?.addEventListener('click', () => {
+    rows.forEach((tr) => (tr.querySelector<HTMLInputElement>('[data-pick]')!.checked = false));
+    refresh();
+  });
+  bar?.querySelectorAll<HTMLButtonElement>('[data-bulk-move]').forEach((btn) => {
+    btn.addEventListener('click', () => quick('move', picked().map((tr) => tr.dataset.code ?? ''), { list: btn.dataset.bulkMove ?? 'B' }));
+  });
+  bar?.querySelector('[data-bulk-link]')?.addEventListener('click', () => {
+    const sel = picked();
+    if (sel.length < 2) return;
+    const names = sel.map(nameOf);
+    const ok = confirm(
+      `Link these ${sel.length} names into one party?\n\n${names.join('\n')}\n\n` +
+        'The party gets all the names and all the seats. Each link that a guest has continues to work. You can undo this in Change.',
+    );
+    if (ok) quick('link', sel.map((tr) => tr.dataset.code ?? ''));
+  });
+  // A browser can keep the ticks when you go back to the page.
+  refresh();
 </script>

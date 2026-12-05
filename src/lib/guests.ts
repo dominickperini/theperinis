@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { getAll, getItem, setItem, setItems, deleteItem } from './store';
+import { getAddress, saveAddress } from './addresses';
 
 // A party is one invitation: one person, a couple, or a family.
 export type Status = 'not_invited' | 'invited' | 'attending' | 'declined';
@@ -19,6 +20,11 @@ export interface Party {
   stdSentAt?: string; // When we sent the electronic save-the-date
   addedByGuest?: string; // When a guest added this name on the address form (it was not on our list)
   reviewedAt?: string; // When we checked a name that a guest added
+  plusOne?: boolean; // One of the seats is for a guest that this person brings (a "+1")
+  // This party is linked into a different party. The record stays, so its code and
+  // links continue to work (they open the party it is linked into) and the link can be undone.
+  mergedInto?: string;
+  mergedAt?: string;
 }
 
 export interface Settings {
@@ -35,13 +41,35 @@ const newCode = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABE
 
 export const normalizeCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-export async function listParties(): Promise<Party[]> {
+/** All stored parties, also the ones that are linked into a different party. */
+export async function listAllParties(): Promise<Party[]> {
   const parties = await getAll<Party>(PARTIES);
   return parties.sort((a, b) => a.list.localeCompare(b.list) || a.order - b.order);
 }
 
+/** The parties on the lists. A party that is linked into a different party is not here. */
+export async function listParties(): Promise<Party[]> {
+  return (await listAllParties()).filter((p) => !p.mergedInto);
+}
+
+/** The stored record for a code, as it is. */
+const getOwn = (code: string) => getItem<Party>(PARTIES, normalizeCode(code));
+
+/** The party for a code. The code of a linked party gives the party it is linked into. */
 export async function getParty(code: string): Promise<Party | null> {
-  return getItem<Party>(PARTIES, normalizeCode(code));
+  let p = await getOwn(code);
+  for (let i = 0; p?.mergedInto && i < 8; i++) p = await getOwn(p.mergedInto);
+  return p?.mergedInto ? null : p;
+}
+
+/** The parties that are linked into each party: code of the party -> linked parties. */
+export async function linkedParties(): Promise<Map<string, Party[]>> {
+  const out = new Map<string, Party[]>();
+  for (const p of await listAllParties()) {
+    if (!p.mergedInto) continue;
+    out.set(p.mergedInto, [...(out.get(p.mergedInto) ?? []), p]);
+  }
+  return out;
 }
 
 // Lower case, no accents, and only letters and spaces. "O'Brien-Núñez" -> "obrien nunez".
@@ -74,8 +102,17 @@ export async function saveParty(party: Party): Promise<void> {
   await setItem(PARTIES, party.code, party);
 }
 
-export async function deleteParty(code: string): Promise<void> {
-  await deleteItem(PARTIES, normalizeCode(code));
+/** Deletes a party, and the parties that are linked into it. */
+export async function deleteParty(code: string): Promise<Party | null> {
+  const key = normalizeCode(code);
+  const p = await getOwn(key);
+  if (!p) return null;
+  const all = await listAllParties();
+  const drop = [key];
+  // Linked parties can have linked parties of their own.
+  for (let i = 0; i < drop.length; i++) for (const m of all) if (m.mergedInto === drop[i] && !drop.includes(m.code)) drop.push(m.code);
+  for (const c of drop) await deleteItem(PARTIES, c);
+  return p;
 }
 
 export async function getSettings(): Promise<Settings> {
@@ -161,6 +198,113 @@ export async function updateParty(
   return { party };
 }
 
+/** Give a "+1" (one more seat, for a guest that this person brings), or remove it. */
+export async function setPlusOne(code: string, on: boolean): Promise<{ party?: Party; error?: string }> {
+  const p = await getParty(code);
+  if (!p) return { error: 'We cannot find this invitation.' };
+  if (on === !!p.plusOne) return { party: p };
+  if (on && p.seats >= 20) return { error: 'An invitation can have 20 seats at most. Nothing changed.' };
+  const seats = on ? p.seats + 1 : Math.max(1, p.seats - 1);
+  const party: Party = { ...p, seats, attending: Math.min(p.attending, seats), plusOne: on ? true : undefined };
+  await saveParty(party);
+  return { party };
+}
+
+/** Move parties to the A list or the B list. Gives the parties that changed. */
+export async function moveParties(codes: string[], list: 'A' | 'B'): Promise<Party[]> {
+  const items: Record<string, Party> = {};
+  for (const code of codes) {
+    const p = await getParty(code);
+    if (p && p.list !== list) items[p.code] = { ...p, list };
+  }
+  await setItems(PARTIES, items);
+  return Object.values(items);
+}
+
+/** "A", "A and B", "A, B and C". */
+export const joinNames = (names: string[]) =>
+  names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/** Takes one name out of a list of names. Gives null if the name is not in the text. */
+export function dropName(full: string, part: string): string | null {
+  const i = full.indexOf(part);
+  if (i < 0 || !part) return null;
+  const left = full.slice(0, i).replace(/(\s*,\s*|\s+and\s+|\s+&\s+)$/, '');
+  const right = full.slice(i + part.length).replace(/^(\s*,\s*|\s+and\s+|\s+&\s+)/, '');
+  if (!left || !right) return (left || right).trim() || null;
+  return `${left}${/\sand\s|\s&\s/.test(right) ? ', ' : ' and '}${right}`;
+}
+
+/**
+ * Link parties into one party (for example two people who come together).
+ * The first code is the party that stays: it gets all the names and all the
+ * seats. The other records stay in storage with "mergedInto", so their codes
+ * and links open the party that stays, and the link can be undone.
+ */
+export async function linkParties(codes: string[]): Promise<{ party?: Party; linked?: Party[]; error?: string }> {
+  const all = await listAllParties();
+  const picked: Party[] = [];
+  for (const c of codes.map(normalizeCode)) {
+    const p = all.find((x) => x.code === c && !x.mergedInto);
+    if (p && !picked.includes(p)) picked.push(p);
+  }
+  if (picked.length < 2) return { error: 'Select two or more names to link. Nothing changed.' };
+  const [target, ...rest] = picked;
+  const seats = picked.reduce((n, p) => n + p.seats, 0);
+  if (seats > 20) return { error: 'One party can have 20 seats at most. Nothing changed.' };
+  const name = joinNames(picked.map((p) => p.name));
+  if (name.length > 200) return { error: 'The names are too long for one party. Nothing changed.' };
+
+  // The reply state: a yes wins, then "invitation sent", then the state of the party that stays.
+  const yes = picked.filter((p) => p.status === 'attending');
+  const status: Status = yes.length ? 'attending' : picked.some((p) => p.status === 'invited') ? 'invited' : target.status;
+  const first = (dates: (string | undefined)[]) => dates.filter(Boolean).sort()[0];
+  const now = new Date().toISOString();
+  const party: Party = {
+    ...target,
+    name,
+    seats,
+    email: target.email || rest.find((p) => p.email)?.email || '',
+    phone: target.phone || rest.find((p) => p.phone)?.phone,
+    status,
+    attending: yes.reduce((n, p) => n + p.attending, 0),
+    invitedAt: status === 'not_invited' ? undefined : (first(picked.map((p) => p.invitedAt)) ?? now),
+    respondedAt: status === 'attending' || status === 'declined' ? (first(picked.map((p) => p.respondedAt)) ?? now) : undefined,
+    stdSentAt: target.stdSentAt ?? first(rest.map((p) => p.stdSentAt)),
+    plusOne: picked.some((p) => p.plusOne) ? true : undefined,
+  };
+  const items: Record<string, Party> = { [party.code]: party };
+  for (const p of rest) items[p.code] = { ...p, mergedInto: party.code, mergedAt: now };
+  await setItems(PARTIES, items);
+
+  // Keep a mailing address: if the party that stays has none, it gets a copy of the first one.
+  if (!(await getAddress(party.code))) {
+    for (const p of rest) {
+      const a = await getAddress(p.code);
+      if (a) { await saveAddress({ ...a, code: party.code, party: party.name }); break; }
+    }
+  }
+  return { party, linked: rest };
+}
+
+/**
+ * Undo a link: the linked party comes back to the lists as it was, and the
+ * party it was in loses those seats and that name.
+ */
+export async function unlinkParty(code: string): Promise<{ party?: Party; from?: Party; nameKept?: boolean; error?: string }> {
+  const p = await getOwn(code);
+  if (!p?.mergedInto) return { error: 'This party is not linked. Nothing changed.' };
+  const from = await getOwn(p.mergedInto);
+  const { mergedInto: _into, mergedAt: _at, ...party } = p;
+  await saveParty(party);
+  if (!from) return { party };
+  const seats = Math.max(1, from.seats - p.seats);
+  const name = dropName(from.name, p.name);
+  const next: Party = { ...from, name: name ?? from.name, seats, attending: Math.min(from.attending, seats) };
+  await saveParty(next);
+  return { party, from: next, nameKept: name === null };
+}
+
 /** Undo "invitation sent": the party is "not invited" again and holds no seats. The RSVP answer file is not changed. */
 export async function setNotInvited(code: string): Promise<Party | null> {
   const p = await getParty(code);
@@ -198,7 +342,7 @@ function splitCsvLine(line: string): string[] {
 }
 
 export async function addParties(rows: Omit<Party, 'code' | 'order'>[]): Promise<number> {
-  const existing = await listParties();
+  const existing = await listAllParties();
   const codes = new Set(existing.map((p) => p.code));
   let order = existing.reduce((max, p) => Math.max(max, p.order), 0);
   const items: Record<string, Party> = {};
@@ -224,10 +368,11 @@ export const MAX_UNCHECKED = 200;
 export async function addByGuest(name: string, seats: number): Promise<Party | null> {
   const clean = name.replace(/\s+/g, ' ').trim().slice(0, 200);
   if (normalizeName(clean).length < 2) return null;
-  const existing = await listParties();
+  const existing = await listAllParties();
   const same = existing.find((p) => normalizeName(p.name) === normalizeName(clean));
-  if (same) return same;
-  if (existing.filter((p) => p.addedByGuest && !p.reviewedAt).length >= MAX_UNCHECKED) return null;
+  // A name that is linked into a different party gives that party.
+  if (same) return same.mergedInto ? ((await getParty(same.code)) ?? same) : same;
+  if (existing.filter((p) => p.addedByGuest && !p.reviewedAt && !p.mergedInto).length >= MAX_UNCHECKED) return null;
   const codes = new Set(existing.map((p) => p.code));
   let code = newCode();
   while (codes.has(code)) code = newCode();
