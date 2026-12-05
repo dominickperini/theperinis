@@ -3,13 +3,15 @@ import Layout from '../../../layouts/Layout.astro';
 import Photo from '../../../components/Photo.astro';
 import { wedding } from '../../../data/wedding';
 import { saveTheDate } from '../../../data/media';
-import { findParties, getParty, normalizeCode, type Party } from '../../../lib/guests';
+import { getParty, normalizeCode, searchParties, type Party } from '../../../lib/guests';
 import { getAddress } from '../../../lib/addresses';
 
 export const prerender = false;
 
 // Save-the-date address form. Same steps as the RSVP: last name, then party,
 // then the form. A link with ?code= opens the form for that party directly.
+// With the script, the names show while the guest types and no step loads the
+// page again. With no script, each step is a page load, as before.
 const code = normalizeCode(Astro.url.searchParams.get('code') ?? '');
 const last = (Astro.url.searchParams.get('last') ?? '').trim().slice(0, 60);
 const errorCode = Astro.url.searchParams.get('error');
@@ -19,6 +21,7 @@ const adding = !code && Astro.url.searchParams.get('new') === '1';
 let party: Party | null = null;
 let hasAddress = false;
 let matches: Party[] = [];
+let more = false;
 let lookupFailed = false;
 try {
   if (code) {
@@ -26,7 +29,7 @@ try {
     // Do not show the saved address: anybody can search a last name.
     if (party) hasAddress = !!(await getAddress(party.code));
   } else if (last && !adding) {
-    matches = await findParties(last, { anyStatus: true });
+    ({ matches, more } = await searchParties(last));
   }
 } catch (err) {
   console.error('Could not read the guest list', err);
@@ -62,7 +65,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   <section class="std wide" aria-labelledby="std-title">
     <Photo media={saveTheDate} eager ratio="1305 / 1975" class="std-photo" sizes="(min-width: 900px) 40vw, 90vw" />
     <div class="std-words">
-      <p class="eyebrow">{party ? `For ${party.name}` : 'Save the date'}</p>
+      <p class="eyebrow" data-eyebrow>{party ? `For ${party.name}` : 'Save the date'}</p>
       <h1 id="std-title" class="std-names">
         <span>{wedding.couple.first}</span>
         <span><em>&amp;</em> {wedding.couple.second}</span>
@@ -76,74 +79,68 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     </div>
   </section>
 
-  <div class="container">
+  <div class="container" data-address data-contact={contact}>
     <h2 class="form-title" id="address-title">Where can we send your invitation?</h2>
 
-    {error && <p class="error card" role="alert">{error}</p>}
+    {error && <p class="error card" role="alert" data-error>{error}</p>}
 
-    {
-      !party && !adding && (
-        <form class="card" method="get" action="/wedding/address" role="search">
-          <label>
-            Your last name
-            <input name="last" required minlength="2" maxlength="60" value={last} autocomplete="family-name" />
-          </label>
-          <button class="button" type="submit">Find my name</button>
-        </form>
-      )
-    }
-
-    {
-      searched && matches.length > 0 && (
-        <div class="card results" aria-live="polite">
-          <p class="party">Select your name.</p>
-          <ul>
-            {matches.map((p) => (
-              <li>
-                <a href={`/wedding/address?code=${p.code}`}>
-                  <strong>{p.name}</strong>
-                </a>
-              </li>
-            ))}
-          </ul>
-          <p class="muted small">
-            Your name is not here? Search for a different last name in your household, or{' '}
-            <a href={addHref}>add your name</a>.
-          </p>
-        </div>
-      )
-    }
-
-    {
-      searched && matches.length === 0 && (
-        <p class="card" role="status">
-          We cannot find the last name "{last}". Make sure that the spelling is correct, or search for a different
-          last name in your household.
-          {contact && <> You can also send your address to {contact}.</>}
-          <br />
-          <a class="button add" href={addHref}>Add my name and address</a>
-        </p>
-      )
-    }
-
-    {(party || adding) && (
-      <form class="card seated" method="post" action="/api/address">
-        {party && (
+    <!-- Step 1: find the name. The names show below the box while the guest types. -->
+    <form class="card find" method="get" action="/wedding/address" role="search" data-find hidden={!!party || adding}>
+      <label>
+        Your last name
+        <input name="last" required minlength="2" maxlength="60" value={last} autocomplete="family-name" autocapitalize="words" spellcheck="false" enterkeyhint="search" data-last />
+      </label>
+      <div class="results" data-results aria-live="polite">
+        {searched && matches.length > 0 && (
           <>
-            <input type="hidden" name="code" value={party.code} />
+            <p class="party">Select your name.</p>
+            <ul>
+              {matches.map((p) => (
+                <li>
+                  <a class="pick" href={`/wedding/address?code=${p.code}`} data-code={p.code}>
+                    <strong>{p.name}</strong>
+                    <span class="go" aria-hidden="true">→</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <p class="muted small">
+              {more && <>There are more names. Type more letters. </>}
+              Your name is not here? Search for a different last name in your household, or{' '}
+              <a href={addHref} data-add>add your name</a>.
+            </p>
+          </>
+        )}
+        {searched && matches.length === 0 && (
+          <>
+            <p class="none" role="status">
+              We cannot find the last name "{last}". Make sure that the spelling is correct, or search for a different
+              last name in your household.
+              {contact && <> You can also send your address to {contact}.</>}
+            </p>
+            <a class="button add" href={addHref} data-add>Add my name and address</a>
+          </>
+        )}
+      </div>
+      <button class="button" type="submit" data-find-button>Find my name</button>
+    </form>
+
+    <!-- Step 2: the address. It is always in the page. Only one of the two first parts is in use
+         (a part that is not in use is "disabled", so the browser does not send it). -->
+      <form class="card seated" method="post" action="/api/address" data-form hidden={!party && !adding}>
+          <fieldset data-part="party" disabled={!party} hidden={!party}>
+            <input type="hidden" name="code" value={party?.code ?? ''} />
             <p class="party">
-              Address for <strong>{party.name}</strong>
-              {hasAddress && <><br /><span class="muted">We already have an address for you. Send the form again to change it.</span></>}
+              Address for <strong data-party-name>{party?.name}</strong>
+              <span data-has-address hidden={!hasAddress}><br /><span class="muted">We already have an address for you. Send the form again to change it.</span></span>
             </p>
             <label>
               Name on the envelope
-              <input name="name" required maxlength="200" value={party.name} autocomplete="name" />
+              <input name="name" required maxlength="200" value={party?.name ?? ''} autocomplete="name" />
               <small class="muted">For example: Mr. and Mrs. John Smith, or The Smith Family.</small>
             </label>
-          </>
-        )}
-        {adding && (
-          <>
+          </fieldset>
+          <fieldset data-part="adding" disabled={!adding} hidden={!adding}>
             <input type="hidden" name="new" value="1" />
             <input type="hidden" name="last" value={last} />
             <p class="party">Add your name</p>
@@ -164,8 +161,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
                 <input name="name" maxlength="200" />
               </label>
             </div>
-          </>
-        )}
+          </fieldset>
 
         <label>
           Street address
@@ -208,9 +204,8 @@ Astro.response.headers.set('Cache-Control', 'no-store');
         </label>
 
         <button class="button" type="submit">Send my address</button>
-        <p class="muted small"><a href="/wedding/address">{party ? 'This is not my name.' : 'Search for my name again.'}</a></p>
+        <p class="muted small"><a href="/wedding/address" data-back>{adding ? 'Search for my name again.' : 'This is not my name.'}</a></p>
       </form>
-    )}
   </div>
 </Layout>
 
@@ -257,11 +252,46 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .pair { display: grid; grid-template-columns: 1fr 3fr; gap: 16px; }
   @media (max-width: 560px) { .pair { grid-template-columns: 1fr; } }
   .add { margin-top: 16px; }
-  .results { display: grid; gap: 16px; }
-  .results ul { list-style: none; margin: 0; padding: 0; display: grid; }
-  .results li + li { border-top: 1px solid var(--line); }
-  .results li a { display: block; padding: 14px 0; color: inherit; text-decoration: none; }
-  .results li a:hover strong, .results li a:focus-visible strong { text-decoration: underline; text-underline-offset: 4px; }
+  [hidden] { display: none !important; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 20px; }
+  /* The names that match. The script makes these rows, so the rules are global in this card. */
+  .results { display: grid; gap: 14px; }
+  .results:empty { display: none; }
+  .results :global(ul) { list-style: none; margin: 0 -14px; padding: 0; display: grid; gap: 2px; }
+  .results :global(.party), .results :global(.none), .results :global(.small) { margin: 0; }
+  .results :global(.none) { color: var(--muted); }
+  /* A name has no line below it. The pointer on a name gives a soft moss block, the name moves a small distance and an arrow shows. */
+  .results :global(.pick) {
+    position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 13px 14px; color: inherit; text-decoration: none; background: none; border-radius: var(--radius);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .results :global(.pick)::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit;
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+    opacity: 0; transition: opacity 0.18s var(--ease);
+  }
+  .results :global(.pick strong), .results :global(.pick .go) { position: relative; transition: transform 0.3s var(--glide), opacity 0.18s var(--ease); }
+  .results :global(.pick .go) { color: var(--accent); opacity: 0; transform: translateX(-8px); }
+  .results :global(.pick:focus-visible) { outline: 1px solid var(--text); outline-offset: 0; }
+  .results :global(.pick:focus-visible)::before, .results :global(.pick:active)::before, .results :global(.pick.busy)::before { opacity: 1; }
+  .results :global(.pick:focus-visible strong), .results :global(.pick.busy strong) { transform: translateX(4px); }
+  .results :global(.pick:focus-visible .go), .results :global(.pick.busy .go) { opacity: 1; transform: none; }
+  @media (hover: hover) {
+    .results :global(.pick:hover)::before { opacity: 1; }
+    .results :global(.pick:hover strong) { transform: translateX(4px); }
+    .results :global(.pick:hover .go) { opacity: 1; transform: none; }
+  }
+  /* New names come in with a short fade. */
+  .results :global(li) { animation: name-in 0.28s var(--glide) both; animation-delay: calc(var(--n, 0) * 0.03s); }
+  @keyframes name-in { from { opacity: 0; transform: translateY(6px); } }
+  /* The card that the script shows comes in the same way. */
+  .card.swap { animation: card-in 0.35s var(--glide) both; }
+  @keyframes card-in { from { opacity: 0; transform: translateY(10px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .results :global(li), .card.swap { animation: none; }
+    .results :global(.pick strong), .results :global(.pick .go) { transition: none; }
+  }
   small { font-weight: 400; }
   .small { font-size: 0.9rem; margin: 0; }
   .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
@@ -269,3 +299,183 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .error { border-color: #b4553f; color: #8a3a28; }
   button { justify-self: start; }
 </style>
+
+<script>
+  // The address page with no page reload:
+  // 1. the names show below the box while the guest types (the search is on the server),
+  // 2. a click on a name opens the address form,
+  // 3. "This is not my name" goes back to the search.
+  // The address of the page changes with each step, so Back and a reload go to the correct step.
+  const root = document.querySelector<HTMLElement>('[data-address]');
+  const find = root?.querySelector<HTMLFormElement>('[data-find]');
+  const form = root?.querySelector<HTMLFormElement>('[data-form]');
+  const input = find?.querySelector<HTMLInputElement>('[data-last]');
+  const results = find?.querySelector<HTMLElement>('[data-results]');
+  if (root && find && form && input && results) {
+    const findButton = find.querySelector<HTMLButtonElement>('[data-find-button]')!;
+    const eyebrow = document.querySelector<HTMLElement>('[data-eyebrow]');
+    const parts = { party: form.querySelector<HTMLFieldSetElement>('[data-part="party"]')!, adding: form.querySelector<HTMLFieldSetElement>('[data-part="adding"]')! };
+    const back = form.querySelector<HTMLAnchorElement>('[data-back]')!;
+    const contact = root.dataset.contact ?? '';
+    const PAGE = '/wedding/address';
+    const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const letters = (t: string) => t.normalize('NFD').replace(/[^a-zA-Z]+/g, '').length;
+    const go = (url: string) => { if (location.pathname + location.search !== url) history.pushState(null, '', url); };
+    const swap = (el: HTMLElement) => {
+      el.classList.remove('swap');
+      void el.offsetWidth;
+      // "in" is the class of the page fade: the card is in view now.
+      el.classList.add('swap', 'in');
+    };
+    const clearError = () => root.querySelector('[data-error]')?.remove();
+
+    // ---- The three states of the page ----
+    const showFind = (focus = true) => {
+      form.hidden = true;
+      find.hidden = false;
+      if (eyebrow) eyebrow.textContent = 'Save the date';
+      swap(find);
+      if (focus) input.focus({ preventScroll: true });
+    };
+    const showForm = (part: 'party' | 'adding') => {
+      for (const [name, el] of Object.entries(parts)) el.hidden = el.disabled = name !== part;
+      back.textContent = part === 'adding' ? 'Search for my name again.' : 'This is not my name.';
+      find.hidden = true;
+      form.hidden = false;
+      swap(form);
+      // Start at the first box of the part. On a phone this opens the keyboard at the correct place.
+      const first = parts[part].querySelector<HTMLInputElement>('input:not([type=hidden])');
+      first?.focus({ preventScroll: true });
+      const top = root.getBoundingClientRect().top;
+      if (top < 0 || top > window.innerHeight * 0.6) root.scrollIntoView({ block: 'start' });
+    };
+    const showParty = (p: { code: string; name: string; hasAddress: boolean }) => {
+      clearError();
+      parts.party.querySelector<HTMLInputElement>('[name=code]')!.value = p.code;
+      parts.party.querySelector<HTMLElement>('[data-party-name]')!.textContent = p.name;
+      parts.party.querySelector<HTMLElement>('[data-has-address]')!.hidden = !p.hasAddress;
+      parts.party.querySelector<HTMLInputElement>('[name=name]')!.value = p.name;
+      if (eyebrow) eyebrow.textContent = `For ${p.name}`;
+      showForm('party');
+    };
+    const showAdding = () => {
+      clearError();
+      parts.adding.querySelector<HTMLInputElement>('[name=last]')!.value = input.value.trim().slice(0, 60);
+      if (eyebrow) eyebrow.textContent = 'Save the date';
+      showForm('adding');
+    };
+
+    // ---- The search while the guest types ----
+    let run = 0; // The number of the last search. An answer for an older search is not shown.
+    let shown = input.value.trim().toLowerCase(); // The text that the list on the page is for.
+    let slow = 0;
+    const addHref = () => `${PAGE}?new=1${input.value.trim() ? `&last=${encodeURIComponent(input.value.trim().slice(0, 60))}` : ''}`;
+    const setButton = () => { findButton.hidden = results.querySelector('.pick, .add') !== null; };
+    const draw = (matches: { code: string; name: string }[], more: boolean, text: string, sure: boolean) => {
+      if (matches.length) {
+        results.innerHTML =
+          '<p class="party">Select your name.</p><ul>' +
+          matches.map((m, n) => `<li style="--n:${Math.min(n, 8)}"><a class="pick" href="${PAGE}?code=${esc(m.code)}" data-code="${esc(m.code)}"><strong>${esc(m.name)}</strong><span class="go" aria-hidden="true">→</span></a></li>`).join('') +
+          `</ul><p class="muted small">${more ? 'There are more names. Type more letters. ' : ''}Your name is not here? Search for a different last name in your household, or <a href="${esc(addHref())}" data-add>add your name</a>.</p>`;
+      } else if (sure) {
+        // The guest stopped, or pushed the button: say it clearly and offer to add the name.
+        results.innerHTML =
+          `<p class="none" role="status">We cannot find the last name "${esc(text)}". Make sure that the spelling is correct, or search for a different last name in your household.${contact ? ` You can also send your address to ${esc(contact)}.` : ''}</p>` +
+          `<a class="button add" href="${esc(addHref())}" data-add>Add my name and address</a>`;
+      } else {
+        results.innerHTML = '<p class="none">No name yet. Type your full last name.</p>';
+      }
+      setButton();
+    };
+    const search = async (sure: boolean) => {
+      const text = input.value.trim().slice(0, 60);
+      const mine = ++run;
+      clearTimeout(slow);
+      if (letters(text) < 2) {
+        results.innerHTML = '';
+        shown = '';
+        setButton();
+        return;
+      }
+      try {
+        const res = await fetch(`/api/address-find?last=${encodeURIComponent(text)}`, { headers: { Accept: 'application/json' } });
+        if (mine !== run) return;
+        if (!res.ok) throw new Error(String(res.status));
+        const data = await res.json();
+        if (mine !== run) return;
+        shown = text.toLowerCase();
+        draw(data.matches ?? [], !!data.more, text, sure);
+        // No name after a short stop: offer to add the name.
+        if (!sure && !(data.matches ?? []).length) slow = window.setTimeout(() => { if (mine === run) draw([], false, text, true); }, 1200);
+      } catch {
+        if (mine !== run) return;
+        // The search did not work. With the button, load the page the old way.
+        if (sure) location.href = `${PAGE}?last=${encodeURIComponent(text)}`;
+      }
+    };
+    let wait = 0;
+    input.addEventListener('input', () => {
+      clearTimeout(wait);
+      wait = window.setTimeout(() => search(false), 140);
+    });
+    find.addEventListener('submit', (e) => {
+      e.preventDefault();
+      clearTimeout(wait);
+      clearError();
+      go(`${PAGE}?last=${encodeURIComponent(input.value.trim().slice(0, 60))}`);
+      search(true);
+    });
+
+    // ---- Clicks: a name, "add my name", and back to the search ----
+    const openCode = async (code: string, link?: HTMLElement) => {
+      link?.classList.add('busy');
+      try {
+        const res = await fetch(`/api/address-find?code=${encodeURIComponent(code)}`, { headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error(String(res.status));
+        const { party } = await res.json();
+        go(`${PAGE}?code=${encodeURIComponent(party.code)}`);
+        showParty(party);
+      } catch {
+        // Load the page the old way: it shows the correct message.
+        location.href = `${PAGE}?code=${encodeURIComponent(code)}`;
+      } finally {
+        link?.classList.remove('busy');
+      }
+    };
+    root.addEventListener('click', (e) => {
+      // A click with a key (new tab) stays a usual link.
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a');
+      if (!a) return;
+      if (a.dataset.code) {
+        e.preventDefault();
+        openCode(a.dataset.code, a);
+      } else if ('add' in a.dataset) {
+        e.preventDefault();
+        go(addHref());
+        showAdding();
+      } else if ('back' in a.dataset) {
+        e.preventDefault();
+        clearError();
+        const text = input.value.trim();
+        go(text ? `${PAGE}?last=${encodeURIComponent(text.slice(0, 60))}` : PAGE);
+        showFind();
+        if (text.toLowerCase() !== shown) search(false);
+      }
+    });
+
+    // ---- Back and Forward of the browser ----
+    window.addEventListener('popstate', () => {
+      const q = new URLSearchParams(location.search);
+      const code = q.get('code');
+      if (code) return void openCode(code);
+      if (q.get('new') === '1') return showAdding();
+      const last = (q.get('last') ?? '').trim();
+      if (last && last !== input.value.trim()) input.value = last;
+      showFind(false);
+      if (input.value.trim().toLowerCase() !== shown) search(false);
+    });
+
+    setButton();
+  }
+</script>
