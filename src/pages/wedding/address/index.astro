@@ -61,9 +61,11 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   description={`${wedding.couple.first} and ${wedding.couple.second} are getting married on ${wedding.date}. Send us your mailing address for the invitation.`}
   noindex
 >
-  <!-- The electronic save-the-date. Guests come here from our text or email. -->
+  <!-- The electronic save-the-date. Guests come here from our text or email.
+       The card, the facts and the question with its answer box are all on the first screen:
+       a guest must not scroll to see what to do. -->
   <section class="std wide" aria-labelledby="std-title">
-    <Photo media={saveTheDate} eager ratio="1305 / 1975" class="std-photo" sizes="(min-width: 900px) 40vw, 90vw" />
+    <Photo media={saveTheDate} eager ratio="1305 / 1975" class="std-photo" sizes="(min-width: 860px) 36vw, 45vw" />
     <div class="std-words">
       <p class="eyebrow" data-eyebrow>{party ? `For ${party.name}` : 'Save the date'}</p>
       <h1 id="std-title" class="std-names">
@@ -75,12 +77,11 @@ Astro.response.headers.set('Cache-Control', 'no-store');
         <div><dt class="label">Date</dt><dd>{day}<br /><span class="muted">{weekday}</span></dd></div>
         <div><dt class="label">Place</dt><dd>{wedding.venue.name}<br /><span class="muted">{wedding.city}</span></dd></div>
       </dl>
-      <p class="muted">A printed invitation will follow. Please tell us where to send it.</p>
     </div>
-  </section>
 
-  <div class="container" data-address data-contact={contact}>
+    <div class="std-form" data-address data-contact={contact}>
     <h2 class="form-title" id="address-title">Where can we send your invitation?</h2>
+    <p class="form-lead muted">A printed invitation will follow.</p>
 
     {error && <p class="error card" role="alert" data-error>{error}</p>}
 
@@ -206,17 +207,31 @@ Astro.response.headers.set('Cache-Control', 'no-store');
         <button class="button" type="submit">Send my address</button>
         <p class="muted small"><a href="/wedding/address" data-back>{adding ? 'Search for my name again.' : 'This is not my name.'}</a></p>
       </form>
-  </div>
+    </div>
+  </section>
 </Layout>
 
 <style>
-  /* ---------- The save-the-date card ---------- */
-  .std { display: grid; gap: 28px; align-items: center; margin: 0 auto clamp(56px, 8vw, 96px); }
-  @media (min-width: 860px) { .std { grid-template-columns: 5fr 6fr; gap: 64px; } }
-  .std :global(.std-photo) { margin: 0; max-width: 520px; }
-  .std-words .eyebrow { color: var(--accent); margin: 0 0 14px; }
+  /* ---------- The save-the-date card, the facts, and the question ----------
+     Phone: the card and the facts are side by side, the question is below them.
+     Desktop: the card is at the left and stays in view; the facts and the question are at the right. */
+  .std {
+    display: grid;
+    grid-template-columns: minmax(0, 43%) minmax(0, 1fr);
+    grid-template-areas: 'photo words' 'form form';
+    column-gap: 18px;
+    row-gap: 26px;
+    align-items: center;
+    margin-top: -16px;
+  }
+  .std :global(.std-photo) { grid-area: photo; margin: 0; }
+  .std-words { grid-area: words; min-width: 0; }
+  /* The menu bar stays at the top of the screen: keep the question below it when the page moves to the form. */
+  .std-form { grid-area: form; min-width: 0; scroll-margin-top: 84px; }
+  .find { scroll-margin-top: 80px; }
+  .std-words .eyebrow { color: var(--accent); margin: 0 0 10px; }
   .std-names {
-    font-size: clamp(3.2rem, 9vw, 6.5rem);
+    font-size: clamp(1.9rem, 9.6vw, 3rem);
     line-height: 0.95;
     letter-spacing: -0.02em;
     margin: 0;
@@ -225,13 +240,51 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .std-names span + span { animation-delay: 0.1s; }
   .std-names em { font-family: var(--serif); font-style: italic; color: var(--accent); }
   @keyframes std-rise { from { opacity: 0; transform: translateY(18px); } }
-  .std-lead { font-size: 1.2rem; color: var(--muted); margin: 10px 0 24px; }
-  .std-specs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--text); margin: 0 0 20px; max-width: 460px; }
-  .std-specs > div { padding: 14px 16px 14px 0; }
-  .std-specs > div + div { border-left: 1px solid var(--line); padding-left: 16px; }
-  .std-specs dt { margin: 0 0 6px; }
-  .std-specs dd { margin: 0; line-height: 1.4; }
-  .form-title { font-size: clamp(1.8rem, 4vw, 2.4rem); margin: 0 0 20px; }
+  .std-lead { font-size: 1rem; color: var(--muted); margin: 6px 0 14px; }
+  .std-specs { display: grid; border-top: 1px solid var(--text); margin: 0; font-size: 0.95rem; }
+  .std-specs > div { padding: 9px 0; }
+  .std-specs > div + div { border-top: 1px solid var(--line); }
+  .std-specs dt { margin: 0 0 3px; }
+  .std-specs dd { margin: 0; line-height: 1.35; }
+  .form-title { font-size: clamp(1.4rem, 6.4vw, 2.2rem); line-height: 1.1; margin: 0 0 6px; }
+  .form-lead { margin: 0 0 16px; font-size: 0.95rem; }
+  /* A very small phone: less text next to the card. */
+  @media (max-width: 359px) {
+    .std { column-gap: 14px; row-gap: 20px; }
+    .std-lead { display: none; }
+    .std-names { margin-bottom: 12px; }
+    .std-specs { font-size: 0.86rem; }
+  }
+  @media (min-width: 620px) {
+    .std { column-gap: 32px; margin-top: 0; }
+    .std-names { font-size: clamp(3rem, 7vw, 4rem); }
+    .std-lead { font-size: 1.15rem; margin: 8px 0 18px; }
+    .std-specs { font-size: 1rem; }
+  }
+  @media (min-width: 860px) {
+    .std {
+      grid-template-columns: auto minmax(0, 1fr);
+      grid-template-areas: 'photo words' 'photo form';
+      grid-template-rows: auto 1fr;
+      column-gap: clamp(40px, 5vw, 72px);
+      row-gap: 28px;
+      align-items: start;
+    }
+    /* The card is as tall as the screen permits, and it stays in view while the guest fills in the form. */
+    .std :global(.std-photo) {
+      width: min(38vw, 500px, calc((100svh - 150px) * 1305 / 1975));
+      min-width: 260px;
+      position: sticky;
+      top: 84px;
+    }
+    .std-words, .std-form { max-width: 620px; }
+    .std-names { font-size: clamp(3.2rem, 5.4vw, 4.6rem); }
+    .std-specs { grid-template-columns: 1fr 1fr; max-width: 460px; }
+    .std-specs > div { padding: 12px 16px 12px 0; }
+    .std-specs > div + div { border-top: 0; border-left: 1px solid var(--line); padding-left: 16px; }
+    .std-specs dt { margin-bottom: 5px; }
+    .form-title { font-size: clamp(1.8rem, 2.6vw, 2.2rem); }
+  }
   @media (prefers-reduced-motion: reduce) { .std-names span { animation: none; } }
 
   form { display: grid; gap: 20px; }
@@ -346,9 +399,23 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       // Start at the first box of the part. On a phone this opens the keyboard at the correct place.
       const first = parts[part].querySelector<HTMLInputElement>('input:not([type=hidden])');
       first?.focus({ preventScroll: true });
+      // Put the question at the top of the screen, below the menu bar.
       const top = root.getBoundingClientRect().top;
-      if (top < 0 || top > window.innerHeight * 0.6) root.scrollIntoView({ block: 'start' });
+      if (top < 80 || top > window.innerHeight * 0.6) root.scrollIntoView({ block: 'start' });
     };
+    // A small screen: keep the box and the names in view (the keyboard of a phone hides the bottom half).
+    // The question stays in view if there is sufficient room; if not, the card goes to the top.
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const room = () => {
+      if (window.innerWidth >= 860 || document.activeElement !== input) return;
+      const view = window.visualViewport?.height ?? window.innerHeight;
+      const card = find.getBoundingClientRect();
+      if (card.bottom <= view || card.top < 90) return;
+      const fits = card.bottom - root.getBoundingClientRect().top + 84 <= view;
+      (fits ? root : find).scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : 'smooth' });
+    };
+    input.addEventListener('focus', room);
+    window.visualViewport?.addEventListener('resize', room);
     const showParty = (p: { code: string; name: string; hasAddress: boolean }) => {
       clearError();
       parts.party.querySelector<HTMLInputElement>('[name=code]')!.value = p.code;
@@ -386,6 +453,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
         results.innerHTML = '<p class="none">No name yet. Type your full last name.</p>';
       }
       setButton();
+      room();
     };
     const search = async (sure: boolean) => {
       const text = input.value.trim().slice(0, 60);
