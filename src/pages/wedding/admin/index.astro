@@ -2,7 +2,7 @@
 import Layout from '../../../layouts/Layout.astro';
 import { isAdmin } from '../../../lib/auth';
 import { backfill, getSettings, listParties, seatsHeld, stats, type Party } from '../../../lib/guests';
-import { listAddresses } from '../../../lib/addresses';
+import { listAddresses, type Address } from '../../../lib/addresses';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store');
@@ -14,17 +14,21 @@ const keyError = Astro.url.searchParams.get('error') === 'key';
 let parties: Party[] = [];
 let s = stats([], { capacity: 0 });
 let next: Party[] = [];
-let withAddress = new Set<string>();
+let addresses = new Map<string, Address>();
 if (admin) {
   parties = await listParties();
-  withAddress = new Set((await listAddresses()).map((a) => a.code));
+  addresses = new Map((await listAddresses()).map((a) => [a.code, a]));
   s = stats(parties, await getSettings());
   next = s.aNotInvited === 0 ? backfill(parties, s.open) : [];
 }
 const link = (p: Party) => `${Astro.url.origin}/wedding/rsvp?code=${p.code}`;
 const addressLink = (p: Party) => `${Astro.url.origin}/wedding/address?code=${p.code}`;
 const aParties = parties.filter((p) => p.list === 'A');
-const aAddresses = aParties.filter((p) => withAddress.has(p.code)).length;
+const aAddresses = aParties.filter((p) => addresses.has(p.code)).length;
+const allAddresses = parties.filter((p) => addresses.has(p.code)).length;
+// Names that guests added on the address form, which we did not check yet.
+const toCheck = parties.filter((p) => p.addedByGuest && !p.reviewedAt);
+const oneLine = (a: Address) => [a.line1, a.line2, a.city, [a.region, a.postal].filter(Boolean).join(' '), a.country === 'United States' ? '' : a.country].filter(Boolean).join(', ');
 const statusText = (p: Party) =>
   ({ not_invited: 'Not invited', invited: 'Waiting for reply', attending: `Yes, ${p.attending}`, declined: 'No' })[p.status];
 const lists = [
@@ -77,6 +81,7 @@ const lists = [
             <div class="tile"><span>{s.awaiting}</span>Waiting for reply</div>
             <div class="tile"><span>{s.declined}</span>Said no</div>
             <div class="tile"><span>{aAddresses}<small> / {aParties.length}</small></span>A-list addresses</div>
+            <div class="tile"><span>{allAddresses}<small> / {parties.length}</small></span>All addresses</div>
           </section>
           <p class="muted small">
             Seats held = all seats of invitations with no reply, plus the guests who said yes. Open seats = guest
@@ -88,9 +93,11 @@ const lists = [
             <p>
               Send each invitation a text or an email with its own link to the address form. Open
               <a href="/wedding/admin/save-the-dates"><strong>Send the save the dates</strong></a> on your phone, then tap
-              Text or Email for each guest. The general link for anybody is{' '}
+              Text or Email for each guest. When a guest sends the address, it shows in the Address column below: this is
+              their first reply. The general link for anybody is{' '}
               <a href="/wedding/address">{Astro.url.origin}/wedding/address</a>{' '}
               <button type="button" class="link copy" data-copy={`${Astro.url.origin}/wedding/address`}>Copy link</button>.
+              A guest who is not on the list can add their name there, and you check it here.
               When you have the addresses, download them as a CSV for envelopes or a mail merge.
             </p>
             {aParties.length - aAddresses > 0 && (
@@ -99,6 +106,39 @@ const lists = [
               </p>
             )}
           </section>
+
+          {toCheck.length > 0 && (
+            <section class="card check-new">
+              <h2>Names that guests added <small class="muted">{toCheck.length} to check</small></h2>
+              <p class="muted small">
+                These people did not find their name on the address form, and added it. They are on the B list as
+                "not invited", so they hold no seats. Set the list and the seats and keep each one, or delete it.
+              </p>
+              <ul class="new-names">
+                {toCheck.map((p) => (
+                  <li>
+                    <div>
+                      <strong>{p.name}</strong>
+                      {addresses.has(p.code) && <div class="muted small">{oneLine(addresses.get(p.code)!)}</div>}
+                    </div>
+                    <form method="post" action="/api/admin" class="inline">
+                      <input type="hidden" name="action" value="review" />
+                      <input type="hidden" name="code" value={p.code} />
+                      <label class="mini">Seats <input name="seats" type="number" min="1" max="20" value={p.seats} required /></label>
+                      <label class="mini">List
+                        <select name="list">
+                          <option value="A">A</option>
+                          <option value="B" selected>B</option>
+                        </select>
+                      </label>
+                      <button class="link" type="submit">Keep</button>
+                      <button class="link danger" form={`delete-${p.code}`} type="submit">Delete</button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section class="card">
             <h2>Invite next</h2>
@@ -169,13 +209,15 @@ const lists = [
                             </td>
                             <td>
                               {p.name}
+                              {p.addedByGuest && <span class="muted small"> (added by guest)</span>}
                               {(p.email || p.phone) && <div class="muted small">{[p.email, p.phone].filter(Boolean).join(' · ')}</div>}
                             </td>
                             <td>{p.seats}{seatsHeld(p) !== p.seats && p.status !== 'not_invited' && <span class="muted"> ({seatsHeld(p)} held)</span>}</td>
                             <td>{statusText(p)}</td>
-                            <td class="nowrap">
-                              {withAddress.has(p.code) ? <span class="have">Received</span> : <span class="muted">None</span>}{' '}
+                            <td>
+                              {addresses.has(p.code) ? <span class="have">Received</span> : <span class="muted">None</span>}{' '}
                               <button type="button" class="link copy" data-copy={addressLink(p)}>Copy link</button>
+                              {addresses.has(p.code) && <div class="muted small addr">{oneLine(addresses.get(p.code)!)}</div>}
                             </td>
                             <td class="nowrap">
                               <code>{p.code}</code>{' '}
@@ -286,6 +328,12 @@ const lists = [
   .danger { color: #a3402c; }
   .next { list-style: none; padding: 0; display: grid; gap: 8px; }
   .next li { display: flex; gap: 16px; align-items: center; }
+  .new-names { list-style: none; padding: 0; margin: 0; }
+  .new-names li { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .mini { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+  .mini input { width: 4.5em; }
+  .check-new { border-color: var(--accent); }
+  .addr { max-width: 26ch; }
   .notice { border-color: var(--accent); }
   .error { color: #8a3a28; margin: 0; }
 </style>

@@ -9,6 +9,7 @@ import {
   markSaveTheDate,
   normalizeName,
   parseGuestLines,
+  reviewParty,
   saveSettings,
   setContact,
   setReply,
@@ -82,6 +83,12 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
       const party = await markSaveTheDate(String(form.get('code') ?? ''), sent);
       if (json) return Response.json({ ok: !!party, sentAt: party?.stdSentAt ?? null });
       return done(party ? `${party.name}: save-the-date marked as ${sent ? 'sent' : 'not sent'}.` : 'We cannot find this invitation.');
+    }
+    case 'review': {
+      // Keep a name that a guest added on the address form.
+      const list = form.get('list') === 'A' ? 'A' : 'B';
+      const party = await reviewParty(String(form.get('code') ?? ''), list, Number.parseInt(String(form.get('seats') ?? ''), 10));
+      return done(party ? `${party.name} is on the ${list} list, with ${party.seats} ${party.seats === 1 ? 'seat' : 'seats'}.` : 'We cannot find this invitation.');
     }
     case 'delete': {
       await deleteParty(String(form.get('code') ?? ''));

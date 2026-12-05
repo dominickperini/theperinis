@@ -18,6 +18,11 @@ export const textMessage = (p: Party, origin = SITE) =>
   `Save the date! ${names} are getting married on ${wedding.date}, at ${place}. ` +
   `Please send us your mailing address for the invitation: ${addressLink(p, origin)}`;
 
+/** One text for a group chat: the general link. Each guest finds their own name on the form. */
+export const groupMessage = (origin = SITE) =>
+  `Save the date! ${names} are getting married on ${wedding.date}, at ${place}. ` +
+  `Please send us your mailing address for the invitation: ${origin}/wedding/address`;
+
 /** The email. */
 export const emailMessage = (p: Party, origin = SITE) =>
   [

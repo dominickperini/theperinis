@@ -17,6 +17,8 @@ export interface Party {
   invitedAt?: string;
   respondedAt?: string;
   stdSentAt?: string; // When we sent the electronic save-the-date
+  addedByGuest?: string; // When a guest added this name on the address form (it was not on our list)
+  reviewedAt?: string; // When we checked a name that a guest added
 }
 
 export interface Settings {
@@ -171,6 +173,54 @@ export async function addParties(rows: Omit<Party, 'code' | 'order'>[]): Promise
   }
   await setItems(PARTIES, items);
   return rows.length;
+}
+
+/** The most names that guests can add before we check them. This stops a flood from a bot. */
+export const MAX_UNCHECKED = 200;
+
+/**
+ * A guest whose name is not on our list adds it on the address form. The new
+ * party goes to the B list as "not invited", so it holds no seats, and it
+ * shows on the admin page for us to check. If a party with the same name is
+ * there already, we use that party and add nothing.
+ */
+export async function addByGuest(name: string, seats: number): Promise<Party | null> {
+  const clean = name.replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (normalizeName(clean).length < 2) return null;
+  const existing = await listParties();
+  const same = existing.find((p) => normalizeName(p.name) === normalizeName(clean));
+  if (same) return same;
+  if (existing.filter((p) => p.addedByGuest && !p.reviewedAt).length >= MAX_UNCHECKED) return null;
+  const codes = new Set(existing.map((p) => p.code));
+  let code = newCode();
+  while (codes.has(code)) code = newCode();
+  const party: Party = {
+    code,
+    name: clean,
+    email: '',
+    list: 'B',
+    seats: Math.min(Math.max(Math.round(seats) || 1, 1), 10),
+    order: existing.reduce((max, p) => Math.max(max, p.order), 0) + 1,
+    status: 'not_invited',
+    attending: 0,
+    addedByGuest: new Date().toISOString(),
+  };
+  await saveParty(party);
+  return party;
+}
+
+/** We checked a name that a guest added: set its list and seats, and keep it. */
+export async function reviewParty(code: string, list: 'A' | 'B', seats: number): Promise<Party | null> {
+  const p = await getParty(code);
+  if (!p) return null;
+  const next: Party = {
+    ...p,
+    list,
+    seats: Math.min(Math.max(Math.round(seats) || p.seats, 1), 20),
+    reviewedAt: new Date().toISOString(),
+  };
+  await saveParty(next);
+  return next;
 }
 
 export interface Stats {
