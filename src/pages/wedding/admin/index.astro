@@ -64,7 +64,88 @@ const groupCards = [
   { name: '', title: 'No group', parties: inGroup('') },
 ];
 // A circle is larger when the group has more seats.
-const circleSize = (list: Party[]) => Math.round(Math.min(168, 112 + 7 * Math.sqrt(seatsOf(list))));
+const circleSize = (list: Party[]) => Math.round(Math.min(224, 150 + 7.5 * Math.sqrt(seatsOf(list))));
+
+// The picture in a circle: one dot for each seat, in rows that fill a disc.
+// The seats of one invitation are side by side, on one bar. All sizes are for a 200 x 200 drawing.
+const round = (n: number) => Math.round(n * 10) / 10;
+function seatPicture(list: Party[]) {
+  const R = 58; // The disc for the dots. The words go around it.
+  const seats = list.flatMap((p, party) =>
+    Array.from({ length: p.seats }, (_, k) => ({
+      party,
+      // A hollow dot: this seat is not in use (the party said no, or fewer people come).
+      off: p.status === 'declined' || (p.status === 'attending' && k >= p.attending),
+    })),
+  );
+  const n = seats.length;
+  if (!n) return { r: 0, bar: 0, parties: [] as { title: string; bars: { x1: number; x2: number; y: number }[]; dots: { x: number; y: number; off: boolean }[] }[] };
+  // The distance between dots: as large as the number of seats lets it be.
+  let pitch = Math.min(22, Math.sqrt((Math.PI * R * R * 0.8) / n));
+  // A small group makes a small round shape in the middle, not one long row.
+  let disc = Math.min(R, pitch * (Math.sqrt(n / Math.PI) + 0.6));
+  let rows: { y: number; cap: number }[] = [];
+  for (let tries = 0; tries < 80; tries++) {
+    rows = [];
+    let total = 0;
+    // Rows from the middle to the top and bottom, until all the seats have a place.
+    for (let k = 0; total < n; k++) {
+      const off = (k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) * pitch;
+      if (Math.abs(off) > disc - pitch * 0.35) break;
+      const half = Math.sqrt(disc * disc - off * off) - pitch * 0.35;
+      const cap = half < 0 ? 0 : Math.floor((2 * half) / pitch) + 1;
+      if (cap > 0) { rows.push({ y: off, cap }); total += cap; }
+    }
+    if (total >= n) {
+      // Too many places: take them from the top and bottom rows first, so the shape stays round.
+      let extra = total - n;
+      const outer = [...rows].sort((a, b) => Math.abs(b.y) - Math.abs(a.y));
+      while (extra > 0) {
+        let took = false;
+        for (const row of outer) {
+          if (extra > 0 && row.cap > 1) { row.cap--; extra--; took = true; }
+        }
+        if (!took) break;
+      }
+      break;
+    }
+    // Not all the seats have a place: use more of the disc, then make the dots smaller.
+    if (disc < R) disc = Math.min(R, disc * 1.06);
+    else pitch *= 0.95;
+  }
+  rows.sort((a, b) => a.y - b.y);
+  const parties = list.map((p) => ({
+    title: `${p.name}: ${count(p.seats, 'seat')}`,
+    bars: [] as { x1: number; x2: number; y: number }[],
+    dots: [] as { x: number; y: number; off: boolean }[],
+  }));
+  let i = 0;
+  for (const row of rows) {
+    let run: { party: number; x1: number; x2: number } | null = null;
+    for (let j = 0; j < row.cap && i < n; j++, i++) {
+      const x = round(100 + (j - (row.cap - 1) / 2) * pitch);
+      const y = round(100 + row.y);
+      const seat = seats[i];
+      parties[seat.party].dots.push({ x, y, off: seat.off });
+      if (run && run.party === seat.party) run.x2 = x;
+      else {
+        if (run && run.x2 > run.x1) parties[run.party].bars.push({ x1: run.x1, x2: run.x2, y });
+        run = { party: seat.party, x1: x, x2: x };
+      }
+    }
+    if (run && run.x2 > run.x1) parties[run.party].bars.push({ x1: run.x1, x2: run.x2, y: round(100 + row.y) });
+  }
+  return { r: round(pitch * 0.3), bar: round(pitch * 0.84), parties };
+}
+// The size of the letters of a name, so that it fits on the top arc.
+const nameSize = (name: string) => round(Math.min(15, 300 / (Math.max(name.length, 1) * 0.66)));
+// The top arc (for the name) and the bottom arc (for the numbers), inside the ring.
+const TOP_ARC = 'M 32.5 139 A 78 78 0 1 1 167.5 139';
+const BOTTOM_ARC = 'M 16 130.6 A 89.5 89.5 0 0 0 184 130.6';
+const circleList = [
+  ...groups.map((g) => ({ name: g, label: g, loose: false, parties: inGroup(g) })),
+  { name: '', label: 'No group', loose: true, parties: inGroup('') },
+].map((c, i) => ({ ...c, i, pic: seatPicture(c.parties), numbers: `${count(c.parties.length, 'invitation')} · ${count(seatsOf(c.parties), 'seat')}` }));
 // Ideas for the first groups. One click makes the group.
 const ideas = [
   `${wedding.couple.first}'s immediate household`,
@@ -254,18 +335,47 @@ const lists = [
                 </div>
               </div>
               <div class="circles" role="group" aria-label="Groups">
-                {groups.map((g) => (
-                  <button type="button" class="circle" data-circle={g} aria-pressed="false" style={`--group:${colorOf(g)};--d:${circleSize(inGroup(g))}px`}>
-                    <span class="c-name">{g}</span>
-                    <span class="c-count">{count(inGroup(g).length, 'invitation')} · {count(seatsOf(inGroup(g)), 'seat')}</span>
+                {circleList.map((c) => (
+                  <button
+                    type="button"
+                    class:list={['circle', c.loose && 'loose']}
+                    data-circle={c.name}
+                    aria-pressed="false"
+                    aria-label={`${c.label}: ${c.numbers}`}
+                    style={`${c.loose ? '' : `--group:${colorOf(c.name)};`}--d:${circleSize(c.parties)}px`}
+                  >
+                    <svg viewBox="0 0 200 200" aria-hidden="true">
+                      <defs>
+                        <path id={`arc-top-${c.i}`} d={TOP_ARC} />
+                        <path id={`arc-bottom-${c.i}`} d={BOTTOM_ARC} />
+                      </defs>
+                      <circle class="ring" cx="100" cy="100" r="97" />
+                      <text class="c-name" font-size={nameSize(c.label)}>
+                        <textPath href={`#arc-top-${c.i}`} startOffset="50%" text-anchor="middle">{c.label}</textPath>
+                      </text>
+                      <text class="c-count">
+                        <textPath href={`#arc-bottom-${c.i}`} startOffset="50%" text-anchor="middle">{c.numbers}</textPath>
+                      </text>
+                      {c.pic.parties.map((party) => (
+                        <g>
+                          <title>{party.title}</title>
+                          {party.bars.map((b) => <line class="bar" x1={b.x1} y1={b.y} x2={b.x2} y2={b.y} stroke-width={c.pic.bar} />)}
+                          {party.dots.map((d) => <circle class:list={['seat', d.off && 'off']} cx={d.x} cy={d.y} r={d.off ? round(c.pic.r - 0.6) : c.pic.r} />)}
+                        </g>
+                      ))}
+                      {c.parties.length === 0 && <text class="c-empty" x="100" y="104" text-anchor="middle">Drop people here</text>}
+                    </svg>
                   </button>
                 ))}
-                <button type="button" class="circle loose" data-circle="" aria-pressed="false" style={`--d:${circleSize(inGroup(''))}px`}>
-                  <span class="c-name">No group</span>
-                  <span class="c-count">{count(inGroup('').length, 'invitation')}</span>
-                </button>
-                <button type="button" class="circle add" data-new-group>
-                  <span class="c-name">+ New group</span>
+                <button type="button" class="circle add" data-new-group aria-label="New group">
+                  <svg viewBox="0 0 200 200" aria-hidden="true">
+                    <defs><path id="arc-top-new" d={TOP_ARC} /></defs>
+                    <circle class="ring" cx="100" cy="100" r="97" />
+                    <text class="c-name" font-size="15">
+                      <textPath href="#arc-top-new" startOffset="50%" text-anchor="middle">New group</textPath>
+                    </text>
+                    <path class="plus" d="M100 82v36M82 100h36" />
+                  </svg>
                 </button>
               </div>
               {ideas.length > 0 && (
@@ -275,7 +385,8 @@ const lists = [
                 </p>
               )}
               <p class="muted small how">
-                Each circle is a group. <strong>Drag a row onto a circle</strong> to put it in that group.
+                Each circle is a group, and each dot in it is one seat. A bar joins the seats of one invitation.{' '}
+                <strong>Drag a row onto a circle</strong> to put it in that group.
                 On a phone, tick names and then tap a circle. With no names ticked, a circle shows only its group.
               </p>
               <p class="muted small how">
@@ -666,27 +777,36 @@ const lists = [
   .circles { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 6px 0; }
   .circle {
     --group: var(--muted);
-    width: var(--d, 112px); height: var(--d, 112px); flex: none; border-radius: 50%; padding: 12px;
-    display: grid; place-content: center; gap: 4px; text-align: center;
-    font: inherit; font-size: 0.8rem; line-height: 1.2; color: var(--text); cursor: pointer;
-    border: 2px solid var(--group); background: color-mix(in srgb, var(--group) 9%, var(--surface));
+    width: var(--d, 150px); height: var(--d, 150px); flex: none; border-radius: 50%; padding: 0; border: 0; background: none;
+    font: inherit; color: var(--text); cursor: pointer;
     transition: transform 0.25s var(--glide);
   }
-  .circle:hover { transform: scale(1.04); }
-  .circle .c-name { font-weight: 600; overflow-wrap: anywhere; }
-  .circle .c-count { font-size: 0.68rem; color: var(--muted); }
-  .circle[aria-pressed='true'] { background: var(--group); color: var(--bg); }
-  .circle[aria-pressed='true'] .c-count { color: inherit; opacity: 0.85; }
-  .circle.loose, .circle.add { border-style: dashed; border-width: 1px; background: none; }
-  .circle.add { --d: 112px; color: var(--muted); }
-  .circle.over, .drop.over { transform: scale(1.1); background: color-mix(in srgb, var(--group) 32%, var(--surface)); border-style: solid; }
+  .circle:hover { transform: scale(1.03); }
+  .circle svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  /* The ring, the name on the top arc in the colour of the group, the numbers on the bottom arc. */
+  .circle .ring { fill: color-mix(in srgb, var(--group) 7%, var(--surface)); stroke: var(--group); stroke-width: 2.5; }
+  .circle .c-name { fill: color-mix(in srgb, var(--group) 82%, #000); font-weight: 600; letter-spacing: 0.04em; }
+  .circle .c-count { fill: var(--muted); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .circle .c-empty { fill: var(--muted); font-size: 11px; }
+  /* One dot for each seat. A bar joins the seats of one invitation. A hollow dot is a seat that is not in use. */
+  .circle .seat { fill: var(--group); }
+  .circle .seat.off { fill: var(--surface); stroke: var(--group); stroke-width: 1.2; }
+  .circle .bar { stroke: var(--group); stroke-opacity: 0.24; stroke-linecap: round; }
+  .circle .plus { fill: none; stroke: var(--muted); stroke-width: 2.5; stroke-linecap: round; }
+  .circle[aria-pressed='true'] .ring { stroke-width: 7; fill: color-mix(in srgb, var(--group) 18%, var(--surface)); }
+  .circle.loose .ring, .circle.add .ring { stroke-width: 1.5; stroke-dasharray: 5 5; fill: none; }
+  .circle.loose[aria-pressed='true'] .ring { stroke-width: 4; stroke-dasharray: none; }
+  .circle.add { --d: 150px; }
+  .circle.over { transform: scale(1.08); }
+  .circle.over .ring { fill: color-mix(in srgb, var(--group) 30%, var(--surface)); stroke-dasharray: none; stroke-width: 5; }
+  .drop.over { transform: scale(1.1); background: color-mix(in srgb, var(--group) 32%, var(--surface)); border-style: solid; }
   .group-card.over { box-shadow: 0 0 0 2px var(--group, var(--muted)); }
   .ideas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
   .guests tbody tr.drag td { opacity: 0.45; }
   @media (max-width: 560px) {
     .circles { gap: 10px; }
-    .circle, .circle.add { width: 100px; height: 100px; font-size: 0.72rem; padding: 8px; }
-    .circle .c-count { font-size: 0.64rem; }
+    /* Two circles on each line. */
+    .circle, .circle.add { width: calc(50% - 5px); height: auto; aspect-ratio: 1; }
   }
 
   /* While you drag a row, the groups show at the bottom of the screen too. */
