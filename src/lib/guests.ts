@@ -109,13 +109,14 @@ export async function findParties(lastName: string, { anyStatus = false } = {}):
  * - 3 letters or more: also names that have a word that starts with the text.
  * Full-word matches come first (20 at most). Start-of-word matches fill the list to 8.
  */
-export async function searchParties(text: string): Promise<{ matches: Party[]; more: boolean }> {
+export async function searchParties(text: string, keep: (p: Party) => boolean = () => true): Promise<{ matches: Party[]; more: boolean }> {
   const q = normalizeName(text);
   if (q.length < 2) return { matches: [], more: false };
   const byName = (a: Party, b: Party) => a.name.localeCompare(b.name);
   const full: Party[] = [];
   const start: Party[] = [];
   for (const p of await listParties()) {
+    if (!keep(p)) continue;
     const name = ` ${normalizeName(p.name)} `;
     if (name.includes(` ${q} `)) full.push(p);
     else if (q.length >= 3 && name.includes(` ${q}`)) start.push(p);
@@ -126,6 +127,15 @@ export async function searchParties(text: string): Promise<{ matches: Party[]; m
     more: full.length > 20 || start.length > room,
   };
 }
+
+/** The RSVP form is open for a party when its printed invitation is sent. */
+export const rsvpOpen = (p: Party) => p.status !== 'not_invited';
+/**
+ * The RSVP page shows a party when the RSVP is open for it, or when the party is on the A list:
+ * an A-list party gets an invitation, so the page can say "not open yet" for it.
+ * A B-list party that has no invitation is not shown: we do not know yet if it gets one.
+ */
+export const rsvpShown = (p: Party) => rsvpOpen(p) || p.list === 'A';
 
 export async function saveParty(party: Party): Promise<void> {
   await setItem(PARTIES, party.code, party);

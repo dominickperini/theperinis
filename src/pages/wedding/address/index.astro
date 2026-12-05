@@ -89,7 +89,12 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     <form class="card find" method="get" action="/wedding/address" role="search" data-find hidden={!!party || adding}>
       <label>
         Your last name
-        <input name="last" required minlength="2" maxlength="60" value={last} autocomplete="family-name" autocapitalize="words" spellcheck="false" enterkeyhint="search" data-last />
+        <!-- The browser must not show its own list of suggestions on this box: the names of the site show below it. -->
+        <input
+          name="last" required minlength="2" maxlength="60" value={last}
+          autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="search"
+          aria-autocomplete="list" data-1p-ignore data-lpignore="true" data-form-type="other" data-last
+        />
       </label>
       <div class="results" data-results aria-live="polite">
         {searched && matches.length > 0 && (
