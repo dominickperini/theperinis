@@ -88,20 +88,23 @@ export async function saveSettings(settings: Settings): Promise<void> {
 
 /**
  * Reads one party per line: name, email, list, seats, phone.
- * Email and phone may be empty. List is A or B (default B). Seats default to 1.
+ * Email and phone may be empty. List is A or B (with none: defaultList). Seats default to 1.
  * A name that contains a comma must be in double quotes.
  */
-export function parseGuestLines(text: string): { rows: Omit<Party, 'code' | 'order'>[]; errors: string[] } {
+export function parseGuestLines(text: string, defaultList: 'A' | 'B' = 'B'): { rows: Omit<Party, 'code' | 'order'>[]; errors: string[] } {
   const rows: Omit<Party, 'code' | 'order'>[] = [];
   const errors: string[] = [];
   text.split(/\r?\n/).forEach((line, i) => {
     if (!line.trim()) return;
     const cells = splitCsvLine(line).map((c) => c.trim());
-    const [name = '', email = '', list = 'B', seats = '1', phone = ''] = cells;
-    if (/^name$/i.test(name)) return; // Header row
+    const [name = '', email = '', listCell = '', seatsCell = '', phone = ''] = cells;
+    const list = listCell || defaultList;
+    const seats = seatsCell || '1';
+    if (/^names?$/i.test(name)) return; // Header row
     const n = Number.parseInt(seats, 10);
     const l = list.toUpperCase();
     if (!name) errors.push(`Line ${i + 1}: the name is empty.`);
+    else if (email && !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)) errors.push(`Line ${i + 1}: the second item must be an email, or empty.`);
     else if (l !== 'A' && l !== 'B') errors.push(`Line ${i + 1}: the list must be A or B.`);
     else if (!(n >= 1 && n <= 20)) errors.push(`Line ${i + 1}: seats must be a number from 1 to 20.`);
     else
@@ -129,6 +132,40 @@ export async function setContact(code: string, email: string, phone: string): Pr
   const p = await getParty(code);
   if (!p) return null;
   const next = { ...p, email: email.trim().slice(0, 200), phone: cleanPhone(phone) };
+  await saveParty(next);
+  return next;
+}
+
+/** Change the name, contact, list and seats of a party. The code, the links and the address stay the same. */
+export async function updateParty(
+  code: string,
+  d: { name: string; email: string; phone: string; list: string; seats: number },
+): Promise<{ party?: Party; error?: string }> {
+  const p = await getParty(code);
+  if (!p) return { error: 'We cannot find this invitation.' };
+  const name = d.name.replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!name) return { error: 'The name is empty. Nothing changed.' };
+  if (!(d.seats >= 1 && d.seats <= 20)) return { error: 'Seats must be a number from 1 to 20. Nothing changed.' };
+  const email = d.email.trim().slice(0, 200);
+  if (email && !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)) return { error: 'The email is not correct. Nothing changed.' };
+  const party: Party = {
+    ...p,
+    name,
+    email,
+    phone: cleanPhone(d.phone),
+    list: d.list === 'A' ? 'A' : 'B',
+    seats: d.seats,
+    attending: Math.min(p.attending, d.seats),
+  };
+  await saveParty(party);
+  return { party };
+}
+
+/** Undo "invitation sent": the party is "not invited" again and holds no seats. The RSVP answer file is not changed. */
+export async function setNotInvited(code: string): Promise<Party | null> {
+  const p = await getParty(code);
+  if (!p) return null;
+  const next: Party = { ...p, status: 'not_invited', attending: 0, invitedAt: undefined, respondedAt: undefined };
   await saveParty(next);
   return next;
 }
@@ -280,6 +317,8 @@ export async function markInvited(codes: string[]): Promise<number> {
 export async function setReply(code: string, attending: number | null): Promise<Party | null> {
   const p = await getParty(code);
   if (!p) return null;
+  // "No reply" for a party with no invitation: there is nothing to change.
+  if (attending === null && p.status === 'not_invited') return p;
   const updated: Party =
     attending === null
       ? { ...p, status: 'invited', attending: 0, respondedAt: undefined }
