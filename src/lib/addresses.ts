@@ -14,6 +14,7 @@ export interface Address {
   postal: string;
   country: string;
   submittedAt: string;
+  editedAt?: string; // When we changed the address on the admin page
 }
 
 const KEY = 'addresses';

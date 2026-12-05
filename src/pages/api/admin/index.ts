@@ -3,19 +3,26 @@ import { isAdmin, keyMatches, logIn, logOut } from '../../../lib/auth';
 import {
   addParties,
   deleteParty,
+  getParty,
   getSettings,
+  linkParties,
   listParties,
   markInvited,
   markSaveTheDate,
+  moveParties,
   normalizeName,
   parseGuestLines,
   reviewParty,
   saveSettings,
   setContact,
   setNotInvited,
+  setPlusOne,
   setReply,
+  unlinkParty,
   updateParty,
 } from '../../../lib/guests';
+import { getAddress, saveAddress } from '../../../lib/addresses';
+import { logChange } from '../../../lib/adminlog';
 
 export const prerender = false;
 
@@ -26,7 +33,18 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   // Pages that post here can ask to come back to themselves.
   const back = form.get('back') === 'save-the-dates' ? '/wedding/admin/save-the-dates' : '/wedding/admin';
   const tab = back.endsWith('save-the-dates') && form.get('list') === 'B' ? '&list=B' : '';
-  const done = (msg: string) => redirect(`${back}?msg=${encodeURIComponent(msg)}${tab}`, 303);
+  const to = (msg: string, codes: string[] = []) =>
+    redirect(`${back}?msg=${encodeURIComponent(msg)}${tab}${codes.length ? `&hl=${codes.slice(0, 40).join(',')}` : ''}`, 303);
+  // A change: write it in the record of changes, then go back with the message. "codes" are the rows to mark.
+  const done = async (msg: string, codes: string[] = []) => {
+    await logChange(msg);
+    return to(msg, codes);
+  };
+  // Nothing changed: go back with the message only.
+  const fail = (msg: string) => to(msg);
+  const missing = 'We cannot find this invitation.';
+  const text = (name: string, max = 200) => String(form.get(name) ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const seatsText = (n: number) => `${n} ${n === 1 ? 'seat' : 'seats'}`;
   const json = form.get('ajax') === '1';
 
   if (action === 'login') {
@@ -43,7 +61,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   switch (action) {
     case 'import': {
       const { rows, errors } = parseGuestLines(String(form.get('lines') ?? ''), form.get('defaultList') === 'A' ? 'A' : 'B');
-      if (errors.length) return done(`Nothing added. ${errors.slice(0, 3).join(' ')}`);
+      if (errors.length) return fail(`Nothing added. ${errors.slice(0, 3).join(' ')}`);
       // A name that is on the list already is not added again (for example when you paste the same rows twice).
       const seen = new Set((await listParties()).map((p) => normalizeName(p.name)));
       const fresh = rows.filter((r) => {
@@ -54,7 +72,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
       });
       const skipped = rows.length - fresh.length;
       const n = await addParties(fresh);
-      return done(
+      return (n ? done : fail)(
         `Added ${n} ${n === 1 ? 'invitation' : 'invitations'}.` +
           (skipped ? ` Skipped ${skipped} that ${skipped === 1 ? 'is' : 'are'} on the list already.` : ''),
       );
@@ -62,20 +80,21 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     case 'invite': {
       const codes = form.getAll('code').map(String);
       const n = await markInvited(codes);
-      return done(`Marked ${n} ${n === 1 ? 'invitation' : 'invitations'} as sent.`);
+      return (n ? done : fail)(`Marked ${n} ${n === 1 ? 'invitation' : 'invitations'} as sent.`, codes);
     }
     case 'reply': {
       const code = String(form.get('code') ?? '');
       const value = String(form.get('reply') ?? '');
       if (value === 'not_invited') {
         const p = await setNotInvited(code);
-        return done(p ? `${p.name}: the invitation is marked as not sent.` : 'We cannot find this invitation.');
+        return p ? done(`${p.name}: the invitation is marked as not sent.`, [p.code]) : fail(missing);
       }
       const reply = value === 'waiting' ? null : Math.max(0, Number.parseInt(value, 10) || 0);
       const party = await setReply(code, reply);
-      return done(party ? `Saved the reply for ${party.name}.` : 'We cannot find this invitation.');
+      return party ? done(`Saved the reply for ${party.name}.`, [party.code]) : fail(missing);
     }
     case 'edit': {
+      const was = await getParty(String(form.get('code') ?? ''));
       const { party, error } = await updateParty(String(form.get('code') ?? ''), {
         name: String(form.get('name') ?? ''),
         email: String(form.get('email') ?? ''),
@@ -83,7 +102,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
         list: String(form.get('list') ?? ''),
         seats: Number.parseInt(String(form.get('seats') ?? ''), 10),
       });
-      if (!party) return done(error ?? 'Nothing changed.');
+      if (!party) return fail(error ?? 'Nothing changed.');
       // The same form can change the invitation state or the reply.
       const value = form.get('reply');
       const now = party.status === 'not_invited' ? 'not_invited' : party.status === 'invited' ? 'waiting' : party.status === 'declined' ? '0' : String(party.attending);
@@ -94,11 +113,76 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
           else await setReply(party.code, null);
         } else await setReply(party.code, Math.max(0, Number.parseInt(value, 10) || 0));
       }
-      return done(`Saved the changes for ${party.name}.`);
+      // The mailing address. Empty fields change nothing, so an address cannot be lost here.
+      const old = await getAddress(party.code);
+      const a = { line1: text('line1'), line2: text('line2'), city: text('city', 100), region: text('region', 100), postal: text('postal', 20) };
+      const envelope = text('envelope');
+      const country = text('country', 100);
+      let addressNote = '';
+      if (a.line1 || a.line2 || a.city || a.region || a.postal) {
+        if (!a.line1 || !a.city || !a.postal) addressNote = ' The address did not change: it must have a street, a city, and a ZIP code.';
+        else {
+          const next = {
+            ...a,
+            code: party.code,
+            party: party.name,
+            name: envelope || old?.name || party.name,
+            email: old?.email ?? '',
+            country: country || old?.country || 'United States',
+            submittedAt: old?.submittedAt ?? new Date().toISOString(),
+          };
+          const same = old && (['name', 'line1', 'line2', 'city', 'region', 'postal', 'country'] as const).every((k) => old[k] === next[k]);
+          if (!same) {
+            await saveAddress({ ...old, ...next, editedAt: new Date().toISOString() });
+            addressNote = old ? ' The address changed.' : ' The address is added.';
+          }
+        }
+      }
+      // Say what changed, for the record of changes.
+      const after = (await getParty(party.code)) ?? party;
+      const changes: string[] = [];
+      if (was) {
+        if (was.name !== after.name) changes.push(`name (was ${was.name})`);
+        if (was.email !== after.email) changes.push('email');
+        if ((was.phone ?? '') !== (after.phone ?? '')) changes.push('phone');
+        if (was.list !== after.list) changes.push(`moved to the ${after.list} list`);
+        if (was.seats !== after.seats) changes.push(`${seatsText(after.seats)} (was ${was.seats})`);
+        if (was.status !== after.status || was.attending !== after.attending) changes.push('invitation or RSVP state');
+      }
+      if (!changes.length && !addressNote) return fail(`${after.name}: nothing changed.`);
+      return done(`Saved ${after.name}${changes.length ? `: ${changes.join(', ')}.` : '.'}${addressNote}`, [party.code]);
+    }
+    case 'plusone': {
+      const on = form.get('on') === '1';
+      const { party, error } = await setPlusOne(String(form.get('code') ?? ''), on);
+      if (!party) return fail(error ?? missing);
+      return done(`${party.name}: ${on ? 'gave a +1' : 'removed the +1'}. Now ${seatsText(party.seats)}.`, [party.code]);
+    }
+    case 'move': {
+      const list = form.get('list') === 'A' ? 'A' : 'B';
+      const moved = await moveParties(form.getAll('code').map(String), list);
+      if (!moved.length) return fail(`Nothing changed. These names are on the ${list} list already.`);
+      const names = moved.length <= 3 ? moved.map((p) => p.name).join('; ') : `${moved.length} invitations`;
+      return done(`Moved to the ${list} list: ${names}.`, moved.map((p) => p.code));
+    }
+    case 'link': {
+      const { party, linked, error } = await linkParties(form.getAll('code').map(String));
+      if (!party) return fail(error ?? 'Nothing changed.');
+      return done(`Linked ${linked!.length + 1} names into one party: ${party.name}, ${seatsText(party.seats)}. To undo, open Change and select Unlink.`, [party.code]);
+    }
+    case 'unlink': {
+      const { party, from, nameKept, error } = await unlinkParty(String(form.get('code') ?? ''));
+      if (!party) return fail(error ?? 'Nothing changed.');
+      return done(
+        `Unlinked ${party.name}: it is a separate invitation again, with ${seatsText(party.seats)}.` +
+          (from ? ` ${from.name} now has ${seatsText(from.seats)}.` : '') +
+          (nameKept ? ' Make sure that the name of that party is correct.' : ''),
+        [party.code, ...(from ? [from.code] : [])],
+      );
     }
     case 'contact': {
       const party = await setContact(String(form.get('code') ?? ''), String(form.get('email') ?? ''), String(form.get('phone') ?? ''));
-      return done(party ? `Saved the email and phone for ${party.name}.` : 'We cannot find this invitation.');
+      return party ? done(`Saved the email and phone for ${party.name}.`, [party.code]) : fail(missing);
     }
     case 'contacts': {
       // One line each: invitation code or the exact party name, email, phone.
@@ -121,26 +205,30 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     case 'std': {
       const sent = form.get('sent') === '1';
       const party = await markSaveTheDate(String(form.get('code') ?? ''), sent);
-      if (json) return Response.json({ ok: !!party, sentAt: party?.stdSentAt ?? null });
-      return done(party ? `${party.name}: save-the-date marked as ${sent ? 'sent' : 'not sent'}.` : 'We cannot find this invitation.');
+      const note = party ? `${party.name}: save the date marked as ${sent ? 'sent' : 'not sent'}.` : missing;
+      if (json) {
+        if (party) await logChange(note);
+        return Response.json({ ok: !!party, sentAt: party?.stdSentAt ?? null });
+      }
+      return party ? done(note, [party.code]) : fail(missing);
     }
     case 'review': {
       // Keep a name that a guest added on the address form.
       const list = form.get('list') === 'A' ? 'A' : 'B';
       const party = await reviewParty(String(form.get('code') ?? ''), list, Number.parseInt(String(form.get('seats') ?? ''), 10));
-      return done(party ? `${party.name} is on the ${list} list, with ${party.seats} ${party.seats === 1 ? 'seat' : 'seats'}.` : 'We cannot find this invitation.');
+      return party ? done(`Kept ${party.name}: on the ${list} list, with ${seatsText(party.seats)}.`, [party.code]) : fail(missing);
     }
     case 'delete': {
-      await deleteParty(String(form.get('code') ?? ''));
-      return done('Deleted the invitation.');
+      const gone = await deleteParty(String(form.get('code') ?? ''));
+      return gone ? done(`Deleted the invitation for ${gone.name}.`) : fail(missing);
     }
     case 'settings': {
       const capacity = Number.parseInt(String(form.get('capacity') ?? ''), 10);
-      if (!(capacity > 0 && capacity < 10000)) return done('The guest limit must be a number more than 0.');
+      if (!(capacity > 0 && capacity < 10000)) return fail('The guest limit must be a number more than 0.');
       await saveSettings({ ...(await getSettings()), capacity });
       return done(`The guest limit is now ${capacity}.`);
     }
     default:
-      return done('Unknown action.');
+      return fail('Unknown action.');
   }
 };
