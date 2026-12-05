@@ -1,7 +1,7 @@
 ---
 import Layout from '../../../layouts/Layout.astro';
 import { isAdmin } from '../../../lib/auth';
-import { backfill, getSettings, groupNames, linkedParties, listParties, stats, type Party } from '../../../lib/guests';
+import { backfill, getSettings, groupColor, groupNames, linkedParties, listParties, stats, type Party, type Settings } from '../../../lib/guests';
 import { listRsvps } from '../../../lib/rsvp';
 import { listAddresses, type Address } from '../../../lib/addresses';
 import { recentChanges, type LogEntry } from '../../../lib/adminlog';
@@ -23,16 +23,18 @@ let addresses = new Map<string, Address>();
 let linked = new Map<string, Party[]>();
 let log: LogEntry[] = [];
 let groups: string[] = [];
+let settings: Settings = { capacity: 0 };
 // What guests typed in "dietary needs" on the RSVP form, by invitation code.
 let rsvpDiet = new Map<string, string>();
 if (admin) {
   parties = await listParties();
   linked = await linkedParties();
   log = await recentChanges(40);
-  groups = groupNames(await getSettings(), parties);
+  settings = await getSettings();
+  groups = groupNames(settings, parties);
   rsvpDiet = new Map((await listRsvps()).filter((r) => r.code && r.dietary).map((r) => [r.code!, r.dietary]));
   addresses = new Map((await listAddresses()).map((a) => [a.code, a]));
-  s = stats(parties, await getSettings());
+  s = stats(parties, settings);
   next = s.aNotInvited === 0 ? backfill(parties, s.open) : [];
 }
 const link = (p: Party) => `${Astro.url.origin}/wedding/rsvp?code=${p.code}`;
@@ -55,9 +57,9 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 const rsvpText = (p: Party) =>
   ({ not_invited: '', invited: 'Waiting', attending: `Yes · ${p.attending}`, declined: 'No' })[p.status];
 const membersOf = (p: Party) => linked.get(p.code) ?? [];
-// Each group has a colour, in the order that the groups were made.
+// Each group has a colour. It keeps that colour when we change the order of the groups.
 const COLORS = ['#55653f', '#b08a3e', '#4f6b7a', '#a3553f', '#7b5a7a', '#3f6b5c', '#8a6d4b', '#6b6f7a'];
-const colorOf = (group?: string) => (group ? COLORS[Math.max(0, groups.indexOf(group)) % COLORS.length] : 'transparent');
+const colorOf = (group?: string) => (group ? COLORS[groupColor(settings, groups, group) % COLORS.length] : 'transparent');
 const inGroup = (g: string) => parties.filter((p) => (p.group ?? '') === g);
 const groupCards = [
   ...groups.map((g) => ({ name: g, title: g, parties: inGroup(g) })),
@@ -388,6 +390,7 @@ const lists = [
                 Each circle is a group, and each dot in it is one seat. A bar joins the seats of one invitation.{' '}
                 <strong>Drag a row onto a circle</strong> to put it in that group.
                 On a phone, tick names and then tap a circle. With no names ticked, a circle shows only its group.
+                {groups.length > 1 && <Fragment>{' '}<strong>Drag a circle</strong> to change the order of the groups.</Fragment>}
               </p>
               <p class="muted small how">
                 Click a row to change it. <strong>+1</strong> gives or removes one seat for a guest.{' '}
@@ -459,6 +462,12 @@ const lists = [
               {g.name ? (
                 <p class="small group-tools">
                   <button type="button" class="link" data-group-rename={g.name}>Rename</button>
+                  {groups.length > 1 && (
+                    <Fragment>
+                      <button type="button" class="link" data-group-shift="-1" data-group={g.name} disabled={groups[0] === g.name}>Move up</button>
+                      <button type="button" class="link" data-group-shift="1" data-group={g.name} disabled={groups[groups.length - 1] === g.name}>Move down</button>
+                    </Fragment>
+                  )}
                   <button type="button" class="link danger" data-group-delete={g.name}>Delete this group</button>
                 </p>
               ) : (
@@ -798,6 +807,14 @@ const lists = [
   .circle.loose[aria-pressed='true'] .ring { stroke-width: 4; stroke-dasharray: none; }
   .circle.add { --d: 150px; }
   .circle.over { transform: scale(1.08); }
+  /* Drag a circle to change the order of the groups. */
+  .circle.sortable { cursor: grab; }
+  .circles.sorting { user-select: none; -webkit-user-select: none; }
+  .circles.sorting .circle { transition: none; }
+  .circles.sorting .circle:hover { transform: none; }
+  .circle.lift, .circles.sorting .circle.lift:hover { position: relative; z-index: 5; cursor: grabbing; transition: none; box-shadow: 0 12px 26px rgb(0 0 0 / 0.16); }
+  .circle.lift .ring { fill: color-mix(in srgb, var(--group) 16%, var(--surface)); stroke-width: 4; }
+  .group-tools .link:disabled { opacity: 0.35; cursor: default; }
   .circle.over .ring { fill: color-mix(in srgb, var(--group) 30%, var(--surface)); stroke-dasharray: none; stroke-width: 5; }
   .drop.over { transform: scale(1.1); background: color-mix(in srgb, var(--group) 32%, var(--surface)); border-style: solid; }
   .group-card.over { box-shadow: 0 0 0 2px var(--group, var(--muted)); }
@@ -978,11 +995,11 @@ const lists = [
   if (toast) history.replaceState(null, '', location.pathname + location.hash);
 
   // One small form for the fast actions: +1, move to a list, link, unlink.
-  function quick(action: string, codes: string[], fields: Record<string, string> = {}) {
+  function quick(action: string, codes: string[], fields: Record<string, string | string[]> = {}) {
     const f = document.querySelector<HTMLFormElement>('#quick');
     if (!f) return;
     const input = (name: string, value: string) => Object.assign(document.createElement('input'), { type: 'hidden', name, value });
-    f.replaceChildren(input('action', action), ...codes.map((c) => input('code', c)), ...Object.entries(fields).map(([k, v]) => input(k, v)));
+    f.replaceChildren(input('action', action), ...codes.map((c) => input('code', c)), ...Object.entries(fields).flatMap(([k, v]) => [v].flat().map((one) => input(k, one))));
     keepPlace();
     f.submit();
   }
@@ -1123,8 +1140,11 @@ const lists = [
     if (!codes.length || (name === null && !to)) return;
     quick('group', codes, { group: to });
   };
+  let moved = false; // True after a drag of a circle, until the click that comes with the end of the drag.
   circles.forEach((btn) => {
     btn.addEventListener('click', () => {
+      // The end of a drag of this circle is not a click.
+      if (moved) return void (moved = false);
       // With names ticked, a click on a circle puts them in that group.
       const sel = picked();
       if (sel.length) return putInGroup(sel.map((tr) => tr.dataset.code ?? ''), btn.dataset.circle ?? '');
@@ -1218,6 +1238,118 @@ const lists = [
       });
     });
   }
+  // Drag a circle to change the order of the groups. The other circles make room while you drag.
+  // This uses the pointer (a mouse or a pen). On a phone, use "Move up" and "Move down" in the Groups view.
+  const ring = document.querySelector<HTMLElement>('.circles');
+  const sortable = circles.filter((c) => c.dataset.circle);
+  const order = () => [...(ring?.querySelectorAll<HTMLElement>('[data-circle]') ?? [])].map((c) => c.dataset.circle ?? '').filter(Boolean);
+  const saveOrder = (names: string[]) => quick('group-order', [], { group: names });
+  if (ring && sortable.length > 1) {
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let stopLift: (() => void) | null = null;
+    sortable.forEach((btn) => {
+      btn.classList.add('sortable');
+      let start: { x: number; y: number; dx: number; dy: number; id: number; order: string } | null = null;
+      let lifted = false;
+      // The circle stays in the line (so the others make room) and a transform puts it under the pointer.
+      const follow = (e: PointerEvent) => {
+        btn.style.transform = '';
+        const box = btn.getBoundingClientRect();
+        btn.style.transform = `translate(${e.clientX - start!.dx - box.left}px, ${e.clientY - start!.dy - box.top}px) scale(1.06)`;
+      };
+      const place = (e: PointerEvent) => {
+        const mine = sortable.indexOf(btn);
+        for (const other of sortable) {
+          if (other === btn) continue;
+          const box = other.getBoundingClientRect();
+          if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) continue;
+          // Go across the middle of a circle to take its place.
+          const after = e.clientX > box.left + box.width / 2;
+          const theirs = sortable.indexOf(other);
+          if ((after && mine > theirs) || (!after && mine < theirs)) return;
+          const from = new Map(sortable.map((c) => [c, c.getBoundingClientRect()]));
+          if (after) other.after(btn);
+          else other.before(btn);
+          sortable.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+          // The circles that moved glide to their new place.
+          if (!calm) {
+            for (const c of sortable) {
+              if (c === btn) continue;
+              const was = from.get(c)!;
+              const now = c.getBoundingClientRect();
+              if (was.left === now.left && was.top === now.top) continue;
+              c.animate([{ transform: `translate(${was.left - now.left}px, ${was.top - now.top}px)` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' });
+            }
+          }
+          return;
+        }
+      };
+      const end = (cancel = false) => {
+        if (!start) return;
+        const before = start.order;
+        const id = start.id;
+        start = null;
+        if (!lifted) return;
+        lifted = false;
+        stopLift = null;
+        btn.classList.remove('lift');
+        ring.classList.remove('sorting');
+        btn.style.transform = '';
+        if (btn.hasPointerCapture(id)) btn.releasePointerCapture(id);
+        // The click that comes with the end of the drag must not filter the list. If no click comes, forget it.
+        setTimeout(() => { moved = false; }, 80);
+        const names = order();
+        if (cancel) {
+          // Put the circles back in the order from before the drag.
+          const back = before.split('\n').map((n) => sortable.find((c) => c.dataset.circle === n)!);
+          const stop = ring.querySelector('.loose');
+          back.forEach((c) => ring.insertBefore(c, stop));
+          sortable.splice(0, sortable.length, ...back);
+        } else if (names.join('\n') !== before) {
+          saveOrder(names);
+        }
+      };
+      btn.addEventListener('pointerdown', (e) => {
+        // Only the mouse: a finger on a circle must scroll the page.
+        if (e.pointerType !== 'mouse' || e.button !== 0) return;
+        const box = btn.getBoundingClientRect();
+        start = { x: e.clientX, y: e.clientY, dx: e.clientX - box.left, dy: e.clientY - box.top, id: e.pointerId, order: order().join('\n') };
+        moved = false;
+      });
+      btn.addEventListener('pointermove', (e) => {
+        if (!start || e.pointerId !== start.id) return;
+        // The button came up somewhere else: this is not a drag.
+        if (e.buttons === 0) return end(true);
+        if (!lifted) {
+          // A small move is a click, not a drag.
+          if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8) return;
+          lifted = moved = true;
+          stopLift = () => end(true);
+          btn.setPointerCapture(e.pointerId);
+          btn.classList.add('lift');
+          ring.classList.add('sorting');
+        }
+        e.preventDefault();
+        place(e);
+        follow(e);
+      });
+      btn.addEventListener('pointerup', (e) => { if (start && e.pointerId === start.id) end(); });
+      btn.addEventListener('pointercancel', (e) => { if (start && e.pointerId === start.id) end(true); });
+    });
+    // Escape puts the circle back.
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') stopLift?.(); });
+  }
+  // "Move up" and "Move down" in a group card do the same with one click.
+  document.querySelectorAll<HTMLButtonElement>('[data-group-shift]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const names = order();
+      const i = names.indexOf(btn.dataset.group ?? '');
+      const j = i + Number(btn.dataset.groupShift);
+      if (i < 0 || j < 0 || j >= names.length) return;
+      [names[i], names[j]] = [names[j], names[i]];
+      saveOrder(names);
+    });
+  });
   document.querySelectorAll<HTMLButtonElement>('[data-group-rename]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const from = btn.dataset.groupRename ?? '';
