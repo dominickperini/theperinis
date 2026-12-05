@@ -100,6 +100,13 @@ export const byNumber = (n: number) => library[n - 1];
 
 export const hero: Media = { ...byNumber(12), note: 'July 2025' };
 
+// The save-the-date card (a photo with the words on it). It shows on the address page.
+import saveTheDateImage from '../assets/save-the-date.jpg';
+export const saveTheDate: Media = {
+  image: saveTheDateImage,
+  alt: 'Save the date. Dominick and Sarah, dressed up, under trees in autumn light.',
+};
+
 
 // Every photo, newest first. Photos with no date go at the end.
 export const gallery: Media[] = [...library].sort((a, b) => (b.date || '0').localeCompare(a.date || '0'));
