@@ -7,6 +7,7 @@ import { isAdmin } from '../../../lib/auth';
 import { listParties, type Party } from '../../../lib/guests';
 import { listAddresses } from '../../../lib/addresses';
 import { addressLink, emailMessage, groupMessage, mailtoHref, smsHref, subject, textMessage } from '../../../lib/savethedate';
+import { saveTheDate } from '../../../data/media';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store');
@@ -27,7 +28,7 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
 ---
 
 <Layout title="Save the dates" noindex>
-  <div class="admin">
+  <div class="admin" data-card={saveTheDate.image.src}>
     <div class="top">
       <h1>Save the dates</h1>
       <div class="links">
@@ -43,6 +44,10 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
     <p class="lead">
       Tap <strong>Text</strong> or <strong>Email</strong>: your own app opens with the note ready to send.
       The website sends nothing by itself.
+    </p>
+    <p class="lead picture-how" hidden data-picture-how>
+      <strong>Text</strong> also copies the save-the-date picture.
+      In Messages, tap the message box, then tap <strong>Paste</strong>.
     </p>
 
     <nav class="tabs" aria-label="List">
@@ -86,9 +91,11 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
                 </details>
               </div>
               <div class="send-cell">
-                {p.phone && <a class="send" href={smsHref(p, Astro.url.origin)} data-send>Text</a>}
+                {p.phone && <a class="send" href={smsHref(p, Astro.url.origin)} data-send data-text>Text</a>}
                 {p.email && <a class="send" href={mailtoHref(p, Astro.url.origin)} data-send>Email</a>}
                 <button type="button" class="link copy" data-copy={textMessage(p, Astro.url.origin)}>Copy message</button>
+                <button type="button" class="link" hidden data-share={textMessage(p, Astro.url.origin)}>Share with picture</button>
+                <span class="note small" role="status" data-note></span>
               </div>
               <div class="state">
                 <span><span class="when">{p.stdSentAt ? `Sent ${fmt(p.stdSentAt)}` : 'Not sent'}</span>{' '}
@@ -112,6 +119,19 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
         <li>Tap <strong>Text</strong> or <strong>Email</strong>. Your Messages or email app opens with the note ready. Tap send there.</li>
         <li>The row is marked as sent. If you did not send it, tap Undo.</li>
       </ol>
+      <h3>The picture in a text message</h3>
+      <ul class="picture-list">
+        <li>The link in the message shows the save-the-date card as its preview picture. You do nothing for this.</li>
+        <li>
+          <strong>Text</strong> copies the card to the clipboard before Messages opens. To send the card as a picture,
+          tap the message box in Messages, then tap <strong>Paste</strong>.
+        </li>
+        <li>
+          <strong>Share with picture</strong> opens the share sheet of your phone with the card and the words. Select
+          Messages, then select the person. The words are also on the clipboard, if an app does not show them.
+        </li>
+      </ul>
+      <p class="muted small">A link to the Messages app cannot hold a picture, thus the picture comes in with one of these steps.</p>
       <p class="muted small">
         The website sends nothing by itself. Each guest gets a personal link, so their name is already selected on the address form.
       </p>
@@ -126,7 +146,7 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
         <pre>{textMessage(sample, Astro.url.origin)}</pre>
         <p class="label">Email: {subject}</p>
         <pre>{emailMessage(sample, Astro.url.origin)}</pre>
-        <p class="muted small">The link shows a photo preview in Messages and most email apps. Tell Claude if you want other words.</p>
+        <p class="muted small">The link shows the save-the-date card as a preview in Messages and most email apps. Tell Claude if you want other words.</p>
       </details>
     </section>
 
@@ -167,7 +187,12 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
   .tile span small { font-size: 1rem; color: var(--muted); }
   .tile.good span { color: var(--accent); }
   .tile.bad span { color: #a3402c; }
-  .how ol { padding-left: 20px; display: grid; gap: 6px; }
+  .how ol, .picture-list { padding-left: 20px; display: grid; gap: 6px; }
+  .how h3 { font-family: inherit; font-size: 1rem; font-weight: 600; margin: 20px 0 8px; }
+  .picture-how { margin-top: 0; font-size: 0.95rem; }
+  .note { flex-basis: 100%; color: var(--accent); }
+  .note:empty { display: none; }
+  .note.warn { color: #8a3a28; }
   pre { white-space: pre-wrap; font: inherit; font-size: 0.95rem; background: var(--bg); border: 1px solid var(--line); padding: 12px 14px; margin: 6px 0 16px; }
   summary { cursor: pointer; }
   .how details { margin-top: 8px; }
@@ -236,11 +261,109 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
     if (btn) { btn.dataset.sent = sent ? '1' : '0'; btn.textContent = sent ? 'Undo' : 'Mark as sent'; }
     if (counter && was !== sent) counter.textContent = String(Number(counter.textContent) + (sent ? 1 : -1));
   };
+  // The save-the-date picture for a text message. A link to Messages (sms:) cannot hold a
+  // picture, thus there are two ways:
+  // 1. "Text" puts the picture on the clipboard, then opens Messages. You paste it there.
+  // 2. "Share with picture" opens the share sheet of the phone with the picture and the words.
+  const cardUrl = document.querySelector<HTMLElement>('[data-card]')?.dataset.card ?? '';
+  let jpeg: File | null = null;
+  let png: Blob | null = null;
+  // The clipboard takes PNG only. 1080 pixels across is sufficient for a phone.
+  const toPng = (blob: Blob) =>
+    new Promise<Blob>((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(blob);
+      img.onload = () => {
+        const scale = Math.min(1, 1080 / img.naturalWidth);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.naturalWidth * scale);
+        canvas.height = Math.round(img.naturalHeight * scale);
+        canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('no picture'))), 'image/png');
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('no picture')); };
+      img.src = url;
+    });
+  const canCopy = !!navigator.clipboard?.write && typeof ClipboardItem !== 'undefined';
+  // Get the picture when the page opens: a tap must not wait for it.
+  const ready: Promise<Blob> = (async () => {
+    if (!cardUrl) throw new Error('no picture');
+    const res = await fetch(cardUrl);
+    if (!res.ok) throw new Error('no picture');
+    const blob = await res.blob();
+    jpeg = new File([blob], 'save-the-date.jpg', { type: 'image/jpeg' });
+    if (navigator.canShare?.({ files: [jpeg] })) {
+      document.querySelectorAll<HTMLElement>('[data-share]').forEach((b) => (b.hidden = false));
+    }
+    png = await toPng(blob);
+    return png;
+  })();
+  ready.then(
+    () => { if (canCopy) document.querySelector<HTMLElement>('[data-picture-how]')?.removeAttribute('hidden'); },
+    () => { /* no picture: the buttons work as before */ },
+  );
+  const copyCard = async () => {
+    if (!canCopy) return false;
+    try {
+      // Safari takes a clipboard write only inside the tap. A picture that is not ready goes in as a promise.
+      const item = new ClipboardItem({ 'image/png': png ?? ready });
+      await Promise.race([
+        navigator.clipboard.write([item]),
+        new Promise((_, no) => setTimeout(() => no(new Error('slow')), 2500)),
+      ]);
+      return true;
+    } catch { return false; }
+  };
+  const say = (row: HTMLElement, words: string, warn = false, link = '') => {
+    const note = row.querySelector<HTMLElement>('[data-note]');
+    if (!note) return;
+    note.textContent = words;
+    note.classList.toggle('warn', warn);
+    if (link) {
+      const a = document.createElement('a');
+      a.href = link;
+      a.textContent = 'Open Messages';
+      note.append(' ', a);
+    }
+  };
+
   document.querySelectorAll<HTMLElement>('.row[data-code]').forEach((row) => {
     // Opening Messages or email marks the row as sent. Use Undo if you did not send it.
     row.querySelectorAll<HTMLAnchorElement>('[data-send]').forEach((a) =>
-      a.addEventListener('click', () => { if (!row.classList.contains('is-sent')) setSent(row, true); }),
+      a.addEventListener('click', async (e) => {
+        if (!row.classList.contains('is-sent')) setSent(row, true);
+        if (!a.hasAttribute('data-text') || !canCopy) return;
+        // Text: copy the picture first, then open Messages.
+        e.preventDefault();
+        const copied = await copyCard();
+        say(
+          row,
+          copied ? 'Picture copied. In Messages, tap the message box, then Paste.' : 'The picture was not copied. The words and the link are in the message.',
+          !copied,
+        );
+        window.location.href = a.href;
+        // If the browser did not open Messages from the script, give a plain link.
+        setTimeout(() => {
+          if (document.visibilityState === 'visible' && document.hasFocus()) {
+            say(row, copied ? 'Picture copied. Paste it in Messages.' : 'The picture was not copied.', !copied, a.href);
+          }
+        }, 2000);
+      }),
     );
+    row.querySelector<HTMLButtonElement>('[data-share]')?.addEventListener('click', async (e) => {
+      const words = (e.currentTarget as HTMLButtonElement).dataset.share ?? '';
+      if (!jpeg) return;
+      // Some apps drop the words when there is a picture: keep them on the clipboard.
+      navigator.clipboard?.writeText(words).catch(() => { /* no clipboard */ });
+      try {
+        await navigator.share({ files: [jpeg], text: words });
+        if (!row.classList.contains('is-sent')) setSent(row, true);
+        say(row, 'Shared. If you did not send it, tap Undo.');
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') say(row, 'The share sheet did not open on this device.', true);
+      }
+    });
     row.querySelector<HTMLButtonElement>('.toggle')?.addEventListener('click', (e) => {
       const b = e.currentTarget as HTMLButtonElement;
       setSent(row, b.dataset.sent !== '1');

@@ -8,6 +8,9 @@ interface Props {
   noindex?: boolean;
   /** Picture for link previews in texts, email and social apps. */
   image?: string;
+  /** Size of that picture in pixels (the default picture is 1200 x 630). */
+  imageWidth?: number;
+  imageHeight?: number;
 }
 
 const {
@@ -15,6 +18,8 @@ const {
   noindex = false,
   description = `The wedding of ${wedding.couple.first} and ${wedding.couple.second}.`,
   image = '/og.jpg',
+  imageWidth = 1200,
+  imageHeight = 630,
 } = Astro.props;
 const site = Astro.site ?? Astro.url;
 const names = `${wedding.couple.first} & ${wedding.couple.second}`;
@@ -39,8 +44,8 @@ const path = Astro.url.pathname.replace(/\/$/, '') || '/';
     <meta property="og:type" content="website" />
     <meta property="og:url" content={new URL(Astro.url.pathname, site).href} />
     <meta property="og:image" content={new URL(image, site).href} />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
+    <meta property="og:image:width" content={String(imageWidth)} />
+    <meta property="og:image:height" content={String(imageHeight)} />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

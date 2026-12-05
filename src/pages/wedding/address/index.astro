@@ -56,9 +56,13 @@ const contact = wedding.contactEmail && !wedding.contactEmail.startsWith('[') ? 
 Astro.response.headers.set('Cache-Control', 'no-store');
 ---
 
+<!-- The picture of the link preview is the save-the-date card: a text with this link shows the card. -->
 <Layout
   title="Save the date"
   description={`${wedding.couple.first} and ${wedding.couple.second} are getting married on ${wedding.date}. Send us your mailing address for the invitation.`}
+  image={saveTheDate.image.src}
+  imageWidth={saveTheDate.image.width}
+  imageHeight={saveTheDate.image.height}
   noindex
 >
   <!-- The electronic save-the-date. Guests come here from our text or email.
