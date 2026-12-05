@@ -267,7 +267,9 @@ export function groupColor(settings: Settings, groups: string[], name: string): 
   return settings.groupColors?.[name] ?? Math.max(0, groups.indexOf(name));
 }
 
-export const GROUP_COLORS = 8;
+// The colours of the groups, by colour number.
+export const GROUP_PALETTE = ['#55653f', '#b08a3e', '#4f6b7a', '#a3553f', '#7b5a7a', '#3f6b5c', '#8a6d4b', '#6b6f7a'];
+export const GROUP_COLORS = GROUP_PALETTE.length;
 
 /** A colour number for a new group: the first one that no group has. */
 function freeColor(colors: Record<string, number>, count: number): number {

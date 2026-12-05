@@ -1,0 +1,330 @@
+---
+// The table plan. It shows the tables and puts the guests at them, so that a
+// group sits together. A button shows a different plan. One plan can be kept.
+// The plans are made in the browser (src/lib/seating.ts). Only "Keep this plan"
+// writes something, and it writes only the plan.
+import Layout from '../../../layouts/Layout.astro';
+import { isAdmin } from '../../../lib/auth';
+import { GROUP_PALETTE, getSettings, groupColor, groupNames, listParties } from '../../../lib/guests';
+import { getKeptPlan } from '../../../lib/tables';
+import { wedding } from '../../../data/wedding';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store');
+
+const admin = isAdmin(Astro.cookies);
+if (!admin) return Astro.redirect('/wedding/admin', 303);
+
+const msg = Astro.url.searchParams.get('msg');
+const parties = await listParties();
+const settings = await getSettings();
+const groups = groupNames(settings, parties);
+const kept = await getKeptPlan();
+const colors = Object.fromEntries(groups.map((g) => [g, GROUP_PALETTE[groupColor(settings, groups, g) % GROUP_PALETTE.length]]));
+const data = {
+  parties: parties.map((p) => ({ code: p.code, name: p.name, seats: p.seats, group: p.group ?? '', list: p.list, status: p.status, attending: p.attending })),
+  groups,
+  colors,
+  sides: [wedding.couple.first, wedding.couple.second],
+  kept,
+  keptOn: kept ? new Date(kept.savedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Denver' }) : '',
+};
+// "<" must not end the script block.
+const json = JSON.stringify(data).replace(/</g, '\\u003c');
+const said = parties.filter((p) => p.status === 'attending').length;
+---
+
+<Layout title="Table plan" noindex>
+  <div class="admin tp">
+    <div class="top">
+      <h1>Table plan</h1>
+      <div class="links">
+        <a href="/wedding/admin">Back to the guest list</a>
+      </div>
+    </div>
+
+    {msg && <p class="card notice" role="status">{msg}</p>}
+
+    {parties.length === 0 ? (
+      <p class="card">There are no guests yet. <a href="/wedding/admin#add">Add guests</a> first.</p>
+    ) : (
+      <>
+        <section class="card tp-bar">
+          <div class="tp-set">
+            <label>
+              Guests
+              <select data-who>
+                <option value="A">The A list</option>
+                <option value="AB">The A and B lists</option>
+                <option value="yes" disabled={said === 0}>Only guests who said yes{said === 0 ? ' (none yet)' : ''}</option>
+              </select>
+            </label>
+            <label>
+              Tables
+              <input type="number" data-tables value="15" min="1" max="40" inputmode="numeric" />
+            </label>
+            <label>
+              Seats at a table
+              <input type="number" data-seats value="10" min="2" max="20" inputmode="numeric" />
+            </label>
+          </div>
+          <div class="tp-act">
+            <button type="button" class="button" data-next>Show a different plan</button>
+            <span class="tp-which" data-which aria-live="polite"></span>
+            <form method="post" action="/api/admin" data-keep>
+              <input type="hidden" name="action" value="tables-keep" />
+              <input type="hidden" name="back" value="tables" />
+              <input type="hidden" name="plan" />
+              <button type="submit" class="pill" data-keep-button>Keep this plan</button>
+            </form>
+          </div>
+          <p class="tp-sum" data-sum></p>
+          <p class="tp-legend" data-legend></p>
+          {groups.length === 0 && (
+            <p class="muted small">
+              No guest is in a group yet. Without groups, the plan can only fill the tables. <a href="/wedding/admin">Make groups on the guest list</a>, then come back.
+            </p>
+          )}
+          <p class="muted small">
+            An invitation always stays at one table. A group sits together. When a group does not fill a table, the free seats go
+            to the group that is most like it: {wedding.couple.first}'s family with {wedding.couple.second}'s family, friends with friends.
+            Tables of similar groups have numbers that are next to each other.
+          </p>
+        </section>
+
+        <div class="tp-grid" data-grid></div>
+
+        <section class="card tp-left" data-left hidden>
+          <h2>Not at a table</h2>
+          <p class="muted small" data-left-why></p>
+          <ul data-left-list></ul>
+        </section>
+      </>
+    )}
+  </div>
+  <script type="application/json" id="tp-data" set:html={json} />
+</Layout>
+
+<style is:global>
+  /* The script makes the tables, so these rules are global. All names start with "tp". */
+  .tp { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+  .tp h1 { font-size: clamp(2.4rem, 6vw, 4rem); margin: 0; }
+  .tp .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 24px; margin-bottom: 24px; }
+  .tp .links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.95rem; }
+  .tp .card { margin-bottom: 16px; }
+  .tp .notice { border-color: var(--accent); }
+  .tp .small { font-size: 0.9rem; margin: 0; }
+  .tp-bar { display: grid; gap: 16px; }
+  .tp-set { display: flex; flex-wrap: wrap; gap: 14px 20px; }
+  .tp-set label { display: grid; gap: 6px; font-weight: 600; font-size: 0.85rem; }
+  .tp-set select, .tp-set input {
+    font: inherit; font-weight: 400; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text);
+  }
+  .tp-set input { width: 6.5em; }
+  .tp-set select:focus, .tp-set input:focus { outline: 1px solid var(--text); outline-offset: 0; border-color: var(--text); }
+  .tp-act { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+  .tp-act form { margin: 0; }
+  .tp-which { font-weight: 600; }
+  .tp-which small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .tp .pill {
+    font: inherit; font-size: 0.85rem; line-height: 1; padding: 9px 12px; border: 1px solid var(--line); border-radius: 0;
+    background: none; color: var(--text); cursor: pointer; white-space: nowrap;
+  }
+  .tp .pill:hover { border-color: var(--text); }
+  .tp .pill:disabled { opacity: 0.45; cursor: default; border-color: var(--line); }
+  .tp-sum { margin: 0; }
+  .tp-sum strong { font-weight: 600; }
+  .tp-sum .warn { color: #8a3a28; }
+  .tp-legend { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.85rem; color: var(--muted); }
+  .tp-legend:empty { display: none; }
+  .tp .dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: var(--g, var(--muted)); vertical-align: 0.02em; }
+
+  /* The tables: five on a line on a wide screen. */
+  .tp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .tp-table { border: 1px solid var(--line); background: var(--surface); padding: 12px 14px 14px; min-width: 0; animation: tp-in 0.3s var(--glide) both; animation-delay: calc(var(--n, 0) * 0.018s); }
+  .tp-table.empty { background: none; border-style: dashed; }
+  @keyframes tp-in { from { opacity: 0; transform: translateY(8px); } }
+  .tp-table svg { display: block; width: 100%; max-width: 190px; margin: 0 auto 6px; overflow: visible; }
+  .tp-table .top-ring { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+  .tp-table .t-word { fill: var(--muted); font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; }
+  .tp-table .t-no { fill: var(--text); font-family: var(--display); font-size: 46px; }
+  .tp-table .t-count { fill: var(--muted); font-size: 10.5px; }
+  .tp-table .seat { fill: var(--g, var(--muted)); }
+  .tp-table .seat.free { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 3; }
+  .tp-table .arc { fill: none; stroke: var(--g, var(--muted)); stroke-opacity: 0.26; stroke-linecap: round; }
+  .tp-kinds { margin: 0 0 8px; font-size: 0.72rem; line-height: 1.35; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); min-height: 1.35em; }
+  .tp-table ul, .tp-left ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 0.86rem; line-height: 1.35; }
+  .tp-table li, .tp-left li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; }
+  .tp-table li .n, .tp-left li .n { color: var(--muted); padding-left: 8px; font-variant-numeric: tabular-nums; }
+  .tp-left ul { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 3px 24px; margin-top: 10px; }
+  .tp-left h2 { margin-top: 0; }
+  @media (max-width: 480px) {
+    .tp-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .tp-table { padding: 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .tp-table { animation: none; } }
+  @view-transition { navigation: none; }
+  .js .tp .card { opacity: 1; transform: none; transition: none; }
+</style>
+
+<script>
+  import { makePlans, type Plan, type SeatParty } from '../../../lib/seating';
+
+  interface Guest { code: string; name: string; seats: number; group: string; list: 'A' | 'B'; status: string; attending: number }
+  interface Kept { who: string; tableCount: number; seats: number; tables: string[][] }
+  const raw = document.getElementById('tp-data')?.textContent;
+  const grid = document.querySelector<HTMLElement>('[data-grid]');
+  if (raw && grid) {
+    const data = JSON.parse(raw) as { parties: Guest[]; groups: string[]; colors: Record<string, string>; sides: string[]; kept: Kept | null; keptOn: string };
+    const $ = <T extends HTMLElement>(q: string) => document.querySelector<T>(q)!;
+    const who = $<HTMLSelectElement>('[data-who]');
+    const tablesIn = $<HTMLInputElement>('[data-tables]');
+    const seatsIn = $<HTMLInputElement>('[data-seats]');
+    const next = $<HTMLButtonElement>('[data-next]');
+    const which = $('[data-which]');
+    const sum = $('[data-sum]');
+    const legend = $('[data-legend]');
+    const keepForm = $<HTMLFormElement>('[data-keep]');
+    const keepButton = $<HTMLButtonElement>('[data-keep-button]');
+    const leftCard = $('[data-left]');
+    const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const whole = (el: HTMLInputElement, start: number) => {
+      const n = Number.parseInt(el.value, 10);
+      return Number.isFinite(n) ? Math.min(Number(el.max), Math.max(Number(el.min), n)) : start;
+    };
+    const color = (g: string) => data.colors[g] ?? '';
+    const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+    // The guests of a plan. A guest who said no gets no seat. A guest who said yes gets the seats of the reply.
+    const guestsFor = (mode: string): SeatParty[] =>
+      data.parties
+        .filter((p) => p.status !== 'declined' && (mode === 'yes' ? p.status === 'attending' : mode === 'AB' || p.list === 'A'))
+        .map((p) => ({ code: p.code, name: p.name, group: p.group, seats: p.status === 'attending' ? Math.max(1, p.attending) : p.seats }));
+
+    let guests: SeatParty[] = [];
+    let byCode = new Map<string, SeatParty>();
+    let plans: (Plan & { kept?: boolean })[] = [];
+    let at = 0;
+
+    // ---- One table as a picture: the seats go around the table, in the colour of the group ----
+    const picture = (no: number, parties: SeatParty[], S: number) => {
+      const R = 80;
+      const r = Math.min(10, (Math.PI * R) / S / 1.45);
+      const point = (i: number, rad = R) => {
+        const a = ((i / S) * 360 - 90) * (Math.PI / 180);
+        return [100 + rad * Math.cos(a), 100 + rad * Math.sin(a)].map((v) => Math.round(v * 10) / 10);
+      };
+      let i = 0;
+      let arcs = '';
+      let dots = '';
+      for (const p of parties) {
+        const style = color(p.group) ? ` style="--g:${color(p.group)}"` : '';
+        const first = i;
+        const last = Math.min(S, i + p.seats) - 1;
+        if (last > first) {
+          const [x1, y1] = point(first);
+          const [x2, y2] = point(last);
+          arcs += `<path class="arc"${style} stroke-width="${Math.round(r * 2 + 5)}" d="M${x1} ${y1}A${R} ${R} 0 ${(last - first) / S > 0.5 ? 1 : 0} 1 ${x2} ${y2}"/>`;
+        }
+        for (; i <= last; i += 1) {
+          const [x, y] = point(i);
+          dots += `<circle class="seat"${style} cx="${x}" cy="${y}" r="${Math.round(r * 10) / 10}"><title>${esc(p.name)}</title></circle>`;
+        }
+      }
+      const used = i;
+      for (; i < S; i += 1) {
+        const [x, y] = point(i);
+        dots += `<circle class="seat free" cx="${x}" cy="${y}" r="${Math.round((r - 1) * 10) / 10}"/>`;
+      }
+      return `<svg viewBox="0 0 200 200" role="img" aria-label="Table ${no}: ${used} of ${S} seats"><circle class="top-ring" cx="100" cy="100" r="${Math.round(R - r - 9)}"/>${arcs}${dots}<text class="t-word" x="100" y="78" text-anchor="middle">Table</text><text class="t-no" x="100" y="118" text-anchor="middle">${no}</text><text class="t-count" x="100" y="136" text-anchor="middle">${used} of ${S}</text></svg>`;
+    };
+
+    const draw = () => {
+      const S = whole(seatsIn, 10);
+      const plan = plans[at];
+      if (!plan) return;
+      let seated = 0;
+      let mixed = 0;
+      grid.innerHTML = plan.tables
+        .map((codes, n) => {
+          const parties = codes.map((c) => byCode.get(c)!).filter(Boolean);
+          // The groups at the table, the largest first.
+          const kinds = new Map<string, number>();
+          for (const p of parties) kinds.set(p.group, (kinds.get(p.group) ?? 0) + p.seats);
+          const names = [...kinds].sort((a, b) => b[1] - a[1]).map(([g]) => g || 'No group');
+          seated += parties.reduce((a, p) => a + p.seats, 0);
+          if (kinds.size > 1) mixed += 1;
+          return `<article class="tp-table${parties.length ? '' : ' empty'}" style="--n:${n}">${picture(n + 1, parties, S)}<p class="tp-kinds">${esc(names.join(' + '))}</p><ul>${parties
+            .map((p) => `<li><i class="dot"${color(p.group) ? ` style="--g:${color(p.group)}"` : ''}></i><span>${esc(p.name)}</span><span class="n">${p.seats}</span></li>`)
+            .join('')}</ul></article>`;
+        })
+        .join('');
+
+      const total = guests.reduce((a, p) => a + p.seats, 0);
+      const room = plan.tables.length * S;
+      const leftSeats = plan.left.reduce((a, c) => a + (byCode.get(c)?.seats ?? 0), 0);
+      which.innerHTML = plan.kept ? `The plan that you kept<small>${esc(data.keptOn)}</small>` : `Plan ${plans.filter((p) => !p.kept).indexOf(plan) + 1} of ${plans.filter((p) => !p.kept).length}`;
+      sum.innerHTML =
+        `<strong>${count(seated, 'guest')}</strong> at ${count(plan.tables.filter((t) => t.length).length, 'table')}. ` +
+        `${count(Math.max(0, room - seated), 'free seat')}. ${mixed ? `${count(mixed, 'table has', 'tables have')} more than one group.` : 'Each table has one group.'}` +
+        (leftSeats ? ` <span class="warn">${count(leftSeats, 'guest has', 'guests have')} no table (${total} guests, ${room} seats).</span>` : '');
+      leftCard.hidden = plan.left.length === 0;
+      if (plan.left.length) {
+        $('[data-left-why]').textContent = plan.kept
+          ? 'These invitations are not in the plan that you kept (the guest list changed), or they did not fit.'
+          : 'There are not enough free seats for these invitations, or the invitation is larger than one table. Add tables or seats.';
+        $('[data-left-list]').innerHTML = plan.left
+          .map((c) => byCode.get(c)!)
+          .filter(Boolean)
+          .map((p) => `<li><i class="dot"${color(p.group) ? ` style="--g:${color(p.group)}"` : ''}></i><span>${esc(p.name)}</span><span class="n">${p.seats}</span></li>`)
+          .join('');
+      }
+      keepButton.disabled = !!plan.kept || seated === 0;
+      keepButton.textContent = plan.kept ? 'This plan is kept' : 'Keep this plan';
+      next.disabled = plans.length < 2;
+    };
+
+    // ---- Make the plans for the settings that show ----
+    const build = (showKept: boolean) => {
+      const T = whole(tablesIn, 15);
+      const S = whole(seatsIn, 10);
+      guests = guestsFor(who.value);
+      byCode = new Map(guests.map((p) => [p.code, p]));
+      plans = makePlans(guests, data.groups, { tables: T, seats: S, sides: data.sides });
+      // The plan that we kept comes first, if it is for these settings. Names that left the list are not in it.
+      const k = data.kept;
+      if (k && k.who === who.value && k.tableCount === T && k.seats === S) {
+        const tables = k.tables.map((t) => t.filter((c) => byCode.has(c)));
+        const inPlan = new Set(tables.flat());
+        const kept = { tables, left: guests.filter((p) => !inPlan.has(p.code)).map((p) => p.code), score: 0, key: tables.map((t) => [...t].sort().join(',')).filter(Boolean).sort().join('|'), kept: true };
+        plans = [kept, ...plans.filter((p) => p.key !== kept.key || kept.left.length > 0)];
+      }
+      at = showKept || !plans[0]?.kept ? 0 : 1;
+      const groupsHere = data.groups.filter((g) => guests.some((p) => p.group === g));
+      legend.innerHTML =
+        groupsHere.map((g) => `<span><i class="dot" style="--g:${color(g)}"></i>${esc(g)} · ${guests.filter((p) => p.group === g).reduce((a, p) => a + p.seats, 0)}</span>`).join('') +
+        (guests.some((p) => !p.group) ? `<span><i class="dot"></i>No group · ${guests.filter((p) => !p.group).reduce((a, p) => a + p.seats, 0)}</span>` : '');
+      draw();
+    };
+
+    next.addEventListener('click', () => {
+      at = (at + 1) % plans.length;
+      draw();
+    });
+    [who, tablesIn, seatsIn].forEach((el) => el.addEventListener('change', () => build(false)));
+    keepForm.addEventListener('submit', () => {
+      const plan = plans[at];
+      keepForm.querySelector<HTMLInputElement>('[name=plan]')!.value = JSON.stringify({ who: who.value, tableCount: whole(tablesIn, 15), seats: whole(seatsIn, 10), tables: plan.tables });
+    });
+
+    // Start with the settings of the plan that we kept.
+    if (data.kept) {
+      who.value = data.kept.who;
+      tablesIn.value = String(data.kept.tableCount);
+      seatsIn.value = String(data.kept.seats);
+    }
+    // Show the page first, then make the plans (this takes a moment on a phone).
+    which.textContent = 'Making the plans…';
+    setTimeout(() => build(true), 30);
+  }
+</script>
