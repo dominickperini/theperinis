@@ -103,6 +103,159 @@ function meadowColumn(c: number): Tile {
 /** The same tile, turned for the edge of a card (the strip goes down). */
 const turn = (t: Tile): Tile => ({ w: t.h, h: t.w, body: `<g transform='matrix(0 1 -1 0 ${n(t.h)} 0)'>${t.body}</g>` });
 
+// ---- Round 2: stitched leaves ----
+// The look of the leaf stitches of a sewing machine: thin thread lines, leaves made of
+// close slanted stitches (satin stitch), small knots, and a stem that goes on with no end.
+const thread = (w = 0.7, more = '') => `fill='none' stroke='${MOSS}' stroke-width='${w}' stroke-linecap='round' stroke-linejoin='round' ${more}`;
+const at = (x: number, y: number, rot: number, inner: string, flip = false) =>
+  `<g transform='translate(${n(x)} ${n(y)}) rotate(${n(rot)})${flip ? ' scale(-1 1)' : ''}'>${inner}</g>`;
+/** A satin stitch leaf: slanted stitches from the middle line to the two edges. rot 0 points up. */
+const satin = (x: number, y: number, rot: number, len: number, wid: number, pitch = 1) => {
+  const steps = Math.max(5, Math.round(len / pitch));
+  let d = `M0 0V${n(-len)}`;
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const w = (wid / 2) * Math.sin(Math.PI * t) ** 0.7;
+    const yy = -len * (0.06 + 0.9 * t);
+    d += `M${n(-w)} ${n(yy + w * 0.85)}L0 ${n(yy)}L${n(w)} ${n(yy + w * 0.85)}`;
+  }
+  return at(x, y, rot, `<path d='${d}' ${thread(0.55)}/>`);
+};
+/** An open leaf: one thread line around, and a vein. */
+const open = (x: number, y: number, rot: number, len: number, wid: number) =>
+  at(x, y, rot, `<path d='M0 0C${n(-wid / 2)} ${n(-len * 0.3)} ${n(-wid / 2)} ${n(-len * 0.72)} 0 ${n(-len)}C${n(wid / 2)} ${n(-len * 0.72)} ${n(wid / 2)} ${n(-len * 0.3)} 0 0ZM0 0V${n(-len * 0.7)}' ${thread(0.6)}/>`);
+/** A tendril that curls. It starts up, then turns to the right (or to the left with flip). */
+const curl = (x: number, y: number, rot: number, s: number, flip = false) =>
+  at(x, y, rot, `<path d='M0 0C${n(0.02 * s)} ${n(-0.5 * s)} ${n(0.5 * s)} ${n(-0.95 * s)} ${n(0.85 * s)} ${n(-0.62 * s)}C${n(1.05 * s)} ${n(-0.42 * s)} ${n(0.86 * s)} ${n(-0.16 * s)} ${n(0.66 * s)} ${n(-0.3 * s)}C${n(0.54 * s)} ${n(-0.4 * s)} ${n(0.62 * s)} ${n(-0.54 * s)} ${n(0.72 * s)} ${n(-0.48 * s)}' ${thread(0.55)}/>`, flip);
+const knot = (x: number, y: number, r = 0.8) => `<circle cx='${n(x)}' cy='${n(y)}' r='${n(r)}' fill='${MOSS}'/>`;
+/** An ivy leaf: a small heart with veins. */
+const ivy = (x: number, y: number, rot: number, len: number, wid: number) =>
+  at(
+    x, y, rot,
+    `<path d='M0 0C${n(-0.25 * wid)} ${n(0.24 * len)} ${n(-0.66 * wid)} ${n(0.12 * len)} ${n(-0.5 * wid)} ${n(-0.24 * len)}C${n(-0.4 * wid)} ${n(-0.56 * len)} ${n(-0.12 * wid)} ${n(-0.8 * len)} 0 ${n(-len)}C${n(0.12 * wid)} ${n(-0.8 * len)} ${n(0.4 * wid)} ${n(-0.56 * len)} ${n(0.5 * wid)} ${n(-0.24 * len)}C${n(0.66 * wid)} ${n(0.12 * len)} ${n(0.25 * wid)} ${n(0.24 * len)} 0 0Z' fill='${MOSS}' fill-opacity='.16' stroke='${MOSS}' stroke-width='0.6' stroke-linejoin='round'/>` +
+      `<path d='M0 0V${n(-len * 0.72)}M0 ${n(-len * 0.12)}L${n(-0.27 * wid)} ${n(-len * 0.3)}M0 ${n(-len * 0.12)}L${n(0.27 * wid)} ${n(-len * 0.3)}' ${thread(0.45)}/>`,
+  );
+/** A stem that goes up and down as a wave. */
+const waveY = (p: number, m: number, a: number) => (x: number) => m - a * Math.sin((2 * Math.PI * x) / p);
+const wave = (p: number, m: number, a: number, attrs: string) => {
+  const y = waveY(p, m, a);
+  const pts = Array.from({ length: 33 }, (_, i) => { const x = p * (-0.03 + (1.06 * i) / 32); return `${n(x)} ${n(y(x))}`; });
+  return `<path d='M${pts.join('L')}' ${attrs}/>`;
+};
+/** The parts of one repeat, drawn three times, so that a part can go across the edge of the tile. */
+const thrice = (p: number, inner: string) => [-1, 0, 1].map((k) => `<g transform='translate(${n(k * p)} 0)'>${inner}</g>`).join('');
+
+/** H. A vine of satin stitch leaves, with tendrils and knots. */
+function satinVine(c: number): Tile {
+  const p = 2 * c, m = c / 2, a = c * 0.14;
+  const y = waveY(p, m, a);
+  const parts =
+    satin(p * 0.25, y(p * 0.25), 24, c * 0.35, c * 0.17) +
+    satin(p * 0.75, y(p * 0.75), 156, c * 0.35, c * 0.17) +
+    satin(p * 0.5, y(p * 0.5), 58, c * 0.23, c * 0.12) +
+    satin(p, y(p), 122, c * 0.23, c * 0.12) +
+    curl(p * 0.3, y(p * 0.3), 150, c * 0.2, true) +
+    curl(p * 0.8, y(p * 0.8), 30, c * 0.2) +
+    knot(p * 0.115, y(p * 0.115) - c * 0.13, c * 0.026) + knot(p * 0.615, y(p * 0.615) + c * 0.13, c * 0.026) +
+    knot(p * 0.4, y(p * 0.4) + c * 0.34, c * 0.022) + knot(p * 0.9, y(p * 0.9) - c * 0.34, c * 0.022);
+  return { w: p, h: c, body: wave(p, m, a, thread(0.75)) + thrice(p, parts) };
+}
+
+/** I. A fern: a fine middle line, fronds with small leaflets on the two sides in turn, and a curl between them. */
+function fern(c: number): Tile {
+  const p = 1.05 * c, m = c / 2, L = c * 0.45;
+  // The frond is a curve from 0,0 (on the stem) to its tip. It leans in the direction of the stem.
+  const P1 = [0.02 * L, -0.6 * L], P2 = [0.5 * L, -L];
+  const pt = (t: number) => [2 * t * (1 - t) * P1[0] + t * t * P2[0], 2 * t * (1 - t) * P1[1] + t * t * P2[1]];
+  const tan = (t: number) => Math.atan2(2 * (1 - t) * P1[1] + 2 * t * (P2[1] - P1[1]), 2 * (1 - t) * P1[0] + 2 * t * (P2[0] - P1[0]));
+  let d = `M0 0Q${n(P1[0])} ${n(P1[1])} ${n(P2[0])} ${n(P2[1])}`;
+  for (const t of [0.2, 0.33, 0.46, 0.58, 0.7, 0.81, 0.91]) {
+    const [x, y] = pt(t);
+    const l = c * (0.03 + 0.105 * (1 - t) ** 0.8);
+    for (const side of [-1, 1]) {
+      // Each leaflet is a short stitch that bends to the tip of the frond.
+      const out = tan(t) + side * 1.15, fwd = tan(t) + side * 0.55;
+      d += `M${n(x)} ${n(y)}Q${n(x + Math.cos(out) * l * 0.55)} ${n(y + Math.sin(out) * l * 0.55)} ${n(x + Math.cos(fwd) * l)} ${n(y + Math.sin(fwd) * l)}`;
+    }
+  }
+  const frond = `<path d='${d}' ${thread(0.55)}/>`;
+  const parts =
+    at(p * 0.16, m, 6, frond) + `<g transform='translate(${n(p * 0.66)} ${n(m)}) scale(1 -1) rotate(6)'>${frond}</g>` +
+    curl(p * 0.42, m, 172, c * 0.15, true) + curl(p * 0.92, m, 8, c * 0.15) +
+    knot(p * 0.075, m - c * 0.17, c * 0.02) + knot(p * 0.575, m + c * 0.17, c * 0.02);
+  return { w: p, h: c, body: `<path d='M0 ${n(m)}H${n(p)}' ${thread(0.65)}/>` + thrice(p, parts) };
+}
+
+/** J. A garland: a running stitch stem, open leaves on the two sides in turn, and small berries. */
+function garland(c: number): Tile {
+  const p = 1.9 * c, m = c / 2, a = c * 0.1;
+  const y = waveY(p, m, a);
+  const dir = (x: number) => 90 + (Math.atan(-a * ((2 * Math.PI) / p) * Math.cos((2 * Math.PI * x) / p)) * 180) / Math.PI;
+  // Three berries on fine stalks. out is the direction of the middle stalk (0 is up, 180 is down).
+  const berries = (x: number, out: number) =>
+    [-30, 0, 30].map((da, i) => {
+      const ang = ((out + da) * Math.PI) / 180, l = c * (i === 1 ? 0.2 : 0.15);
+      const bx = x + Math.sin(ang) * l, by = y(x) - Math.cos(ang) * l;
+      return `<path d='M${n(x)} ${n(y(x))}L${n(bx)} ${n(by)}' ${thread(0.45)}/>` + knot(bx, by, c * 0.026);
+    }).join('');
+  const L = c * 0.27, W = c * 0.12;
+  const parts =
+    open(p * 0.07, y(p * 0.07), dir(p * 0.07) - 44, L, W) + open(p * 0.4, y(p * 0.4), dir(p * 0.4) - 44, L, W) +
+    open(p * 0.57, y(p * 0.57), dir(p * 0.57) + 44, L, W) + open(p * 0.9, y(p * 0.9), dir(p * 0.9) + 44, L, W) +
+    open(p * 0.19, y(p * 0.19), dir(p * 0.19) + 50, L * 0.7, W * 0.75) + open(p * 0.69, y(p * 0.69), dir(p * 0.69) - 50, L * 0.7, W * 0.75) +
+    berries(p * 0.25, 4) + berries(p * 0.75, 176);
+  return { w: p, h: c, body: wave(p, m, a, thread(0.75, `stroke-dasharray='2.2 1.3'`)) + thrice(p, parts) };
+}
+
+/** K. Scallops on the seam, with a sprig of three leaves where two scallops meet. */
+function scallop(c: number): Tile {
+  const p = 0.8 * c, base = c * 0.95, h = c * 0.2;
+  const arcs =
+    `<path d='M0 ${n(base)}Q${n(p / 2)} ${n(base - 2 * h)} ${n(p)} ${n(base)}' ${thread(0.7)}/>` +
+    `<path d='M${n(p * 0.14)} ${n(base)}Q${n(p / 2)} ${n(base - 1.25 * h)} ${n(p * 0.86)} ${n(base)}' ${thread(0.55, `stroke-dasharray='1.4 1.2'`)}/>` +
+    knot(p / 2, base - h - c * 0.075, c * 0.026);
+  const top = base - c * 0.24;
+  const sprig =
+    `<path d='M0 ${n(base)}V${n(top)}' ${thread(0.65)}/>` +
+    satin(0, top, 0, c * 0.36, c * 0.15) +
+    open(0, top + c * 0.06, -50, c * 0.25, c * 0.11) + open(0, top + c * 0.06, 50, c * 0.25, c * 0.11) +
+    knot(-c * 0.13, top - c * 0.27, c * 0.022) + knot(c * 0.13, top - c * 0.27, c * 0.022) + knot(0, top - c * 0.44, c * 0.024);
+  return { w: p, h: c, body: arcs + thrice(p, sprig) };
+}
+
+/** L. Ivy: heart leaves on short stalks and tendrils that curl. */
+function ivyVine(c: number): Tile {
+  const p = 2.1 * c, m = c / 2, a = c * 0.15;
+  const y = waveY(p, m, a);
+  const stalk = (x: number, rot: number, len: number) => at(x, y(x), rot, `<path d='M0 0V${n(-len)}' ${thread(0.55)}/>`);
+  const tipX = (x: number, rot: number, len: number) => x + Math.sin((rot * Math.PI) / 180) * len;
+  const tipY = (x: number, rot: number, len: number) => y(x) - Math.cos((rot * Math.PI) / 180) * len;
+  const leafOn = (x: number, rot: number, s: number) => stalk(x, rot, c * 0.07) + ivy(tipX(x, rot, c * 0.07), tipY(x, rot, c * 0.07), rot, c * s, c * s * 1.05);
+  const parts =
+    leafOn(p * 0.25, 20, 0.27) + leafOn(p * 0.75, 160, 0.27) +
+    leafOn(p * 0.47, 48, 0.19) + leafOn(p * 0.97, 132, 0.19) +
+    curl(p * 0.12, y(p * 0.12), 150, c * 0.21, true) + curl(p * 0.62, y(p * 0.62), 30, c * 0.21) +
+    knot(p * 0.37, y(p * 0.37) - c * 0.22, c * 0.022) + knot(p * 0.87, y(p * 0.87) + c * 0.22, c * 0.022);
+  return { w: p, h: c, body: wave(p, m, a, thread(0.75)) + thrice(p, parts) };
+}
+
+/** M. A print of small sprigs: each one has a fine stem, slim leaves, and a bud. */
+const sprigPrint: Tile = (() => {
+  const sprig = (x: number, y: number, rot: number, flip: boolean) =>
+    at(
+      x, y, rot,
+      `<path d='M0 0Q-1.3 -6.5 1.5 -13M0.1 -4.6Q2 -5 3.3 -7.2' ${thread(0.55)}/>` +
+        leaf(-0.45, -2.6, -54, 4.8, 1.9) + leaf(-0.5, -5.6, 48, 4.6, 1.8) + leaf(-0.1, -8.4, -48, 4.2, 1.7) + leaf(0.6, -10.6, 46, 3.6, 1.5) + leaf(1.5, -12.6, 12, 4.2, 1.7) +
+        knot(3.5, -7.6, 0.8),
+      flip,
+    );
+  return {
+    w: 34,
+    h: 34,
+    body: sprig(9, 18.5, -16, false) + sprig(26, 34.5, 20, true) + sprig(26, 0.5, 20, true) + knot(20, 7.5, 0.55) + knot(22.4, 9.6, 0.55) + knot(3.2, 26.5, 0.55) + knot(5.4, 29, 0.55),
+  };
+})();
+
 // ---- Patterns that repeat in two directions ----
 const ditsyLeaf: Tile = (() => {
   const sprig = (x: number, y: number, rot: number) =>
@@ -130,9 +283,15 @@ const houndstoothEdge: Tile = { w: 8, h: 8, body: `<path fill='${MOSS}' d='M0 0H
 // and the edge of a card shows 21px (the houndstooth: 26px and 13px, as on the site now).
 const BAND = 34;
 const EDGE = 21;
-type Version = { key: string; name: string; note: string; band: Tile; edge: Tile; along: boolean; now?: boolean };
+type Version = { key: string; name: string; note: string; band: Tile; edge: Tile; along: boolean; now?: boolean; round?: 1 | 2 };
 const versions: Version[] = [
   { key: 'A', name: 'Houndstooth', note: 'What the site uses now: the fine Pepita pattern between stitched seams.', band: houndstooth, edge: houndstoothEdge, along: false, now: true },
+  { key: 'H', name: 'Satin leaf vine', note: 'Leaves made of close slanted stitches on a stem that goes up and down, with tendrils and small knots.', band: satinVine(BAND), edge: turn(satinVine(EDGE)), along: true, round: 2 },
+  { key: 'I', name: 'Fern stitch', note: 'A fine middle line with fern fronds on the two sides in turn, and a curl between them. Thread lines only. The lightest of the six.', band: fern(BAND), edge: turn(fern(EDGE)), along: true, round: 2 },
+  { key: 'J', name: 'Garland', note: 'A running stitch stem, open leaves with a vein on the two sides in turn, and small berries.', band: garland(BAND), edge: turn(garland(EDGE)), along: true, round: 2 },
+  { key: 'K', name: 'Scallop and sprig', note: 'Scallops on the seam, as on lace, with a sprig of three leaves where two scallops meet.', band: scallop(BAND), edge: turn(scallop(EDGE)), along: true, round: 2 },
+  { key: 'L', name: 'Ivy', note: 'Heart leaves on short stalks, with tendrils that curl.', band: ivyVine(BAND), edge: turn(ivyVine(EDGE)), along: true, round: 2 },
+  { key: 'M', name: 'Sprig print', note: 'Small sprigs with slim leaves and a bud, spread like a fabric print.', band: sprigPrint, edge: sprigPrint, along: false, round: 2 },
   { key: 'B', name: 'Vine', note: 'One stem that goes up and down, with a leaf at each turn. It is related to the small sprig above the page titles.', band: vine(BAND), edge: turn(vine(EDGE)), along: true },
   { key: 'C', name: 'Laurel', note: 'A straight branch with pairs of leaves. Formal and calm. It has the most weight, near that of the houndstooth.', band: laurel(BAND), edge: turn(laurel(EDGE)), along: true },
   { key: 'D', name: 'Meadow', note: 'Small wildflowers that grow from the seam, as in a mountain meadow.', band: meadow(BAND), edge: meadowColumn(EDGE), along: true },
@@ -161,14 +320,17 @@ const css = (v: Version) => {
   <header class="page-title container">
     <p class="eyebrow">Pattern lab</p>
     <h1>Flowers and leaves</h1>
-    <p>Six flower and leaf patterns next to the houndstooth. Each one shows large, then on the edge of a card and on the band at the bottom of each page. Tell us the letter that you like.</p>
+    <p>New: six dainty leaf patterns (H to M) in the style of the leaf stitches of a sewing machine. The six patterns of the first round (B to G) are below them. Each one shows large, then on the edge of a card and on the band at the bottom of each page. Tell us the letter that you like.</p>
   </header>
 
   <div class="wide lab">
     {versions.map((v) => (
+      <>
+      {v.key === 'B' && <h2 class="round">First round</h2>}
+      {v.key === 'H' && <h2 class="round">New: stitched leaves</h2>}
       <section class:list={['version', { now: v.now }]} style={css(v)} aria-labelledby={`v-${v.key}`}>
         <div class="head">
-          <p class="label">{v.now ? 'On the site now' : 'New'}</p>
+          <p class="label">{v.now ? 'On the site now' : v.round === 2 ? 'New' : 'First round'}</p>
           <h2 id={`v-${v.key}`}><span class="key">{v.key}</span> {v.name}</h2>
           <p class="muted note">{v.note}</p>
         </div>
@@ -183,6 +345,7 @@ const css = (v: Version) => {
           <p class="foot label">Dominick &amp; Sarah · September 5, 2027</p>
         </div>
       </section>
+      </>
     ))}
   </div>
 </Layout>
@@ -190,6 +353,7 @@ const css = (v: Version) => {
 <style>
   .lab { display: grid; gap: 28px; }
   @media (min-width: 900px) { .lab { grid-template-columns: 1fr 1fr; gap: 36px 40px; } .version.now { grid-column: 1 / -1; } }
+  .round { grid-column: 1 / -1; margin: 12px 0 -8px; font-size: clamp(1.5rem, 3vw, 2rem); }
   .version { display: grid; gap: 16px; align-content: start; border-top: 1px solid var(--text); padding-top: 18px; }
   @media (min-width: 900px) { .version.now { grid-template-columns: 1fr 1fr; column-gap: 40px; } .version.now .head { grid-column: 1 / -1; } }
   .head .label { margin: 0 0 6px; }
