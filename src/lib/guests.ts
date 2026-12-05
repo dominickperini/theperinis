@@ -20,6 +20,8 @@ export interface Party {
   stdSentAt?: string; // When we sent the electronic save-the-date
   addedByGuest?: string; // When a guest added this name on the address form (it was not on our list)
   reviewedAt?: string; // When we checked a name that a guest added
+  group?: string; // The name of the group that we put this party in (for example "College friends")
+  dietary?: string; // Dietary needs that we know, for example "Jane: vegetarian"
   plusOne?: boolean; // One of the seats is for a guest that this person brings (a "+1")
   // This party is linked into a different party. The record stays, so its code and
   // links continue to work (they open the party it is linked into) and the link can be undone.
@@ -29,6 +31,7 @@ export interface Party {
 
 export interface Settings {
   capacity: number; // Total number of guests the venue and budget allow
+  groups?: string[]; // The names of the guest groups, in the order that we made them
 }
 
 const PARTIES = 'parties';
@@ -221,6 +224,83 @@ export async function moveParties(codes: string[], list: 'A' | 'B'): Promise<Par
   return Object.values(items);
 }
 
+// ---------- Groups and dietary needs ----------
+
+export const cleanGroup = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 40);
+const sameGroup = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** The group names: the ones in the settings, then names that are only on a party. */
+export function groupNames(settings: Settings, parties: Party[]): string[] {
+  const out = [...(settings.groups ?? [])];
+  for (const p of parties) if (p.group && !out.some((g) => sameGroup(g, p.group!))) out.push(p.group);
+  return out;
+}
+
+/** Makes a group if it is not there. Gives the name as it is stored ("family" finds "Family"). */
+export async function addGroup(name: string): Promise<string | null> {
+  const clean = cleanGroup(name);
+  if (!clean) return null;
+  const settings = await getSettings();
+  const groups = groupNames(settings, await listAllParties());
+  const have = groups.find((g) => sameGroup(g, clean));
+  if (have && settings.groups?.includes(have)) return have;
+  await saveSettings({ ...settings, groups: have ? [...(settings.groups ?? []), have] : [...groups, clean] });
+  return have ?? clean;
+}
+
+/** Put parties in a group. An empty name takes them out of their group. Gives the parties that changed. */
+export async function setGroup(codes: string[], name: string): Promise<{ group: string; changed: Party[] }> {
+  const group = name ? ((await addGroup(name)) ?? '') : '';
+  const items: Record<string, Party> = {};
+  for (const code of codes) {
+    const p = await getParty(code);
+    if (p && (p.group ?? '') !== group) items[p.code] = { ...p, group: group || undefined };
+  }
+  await setItems(PARTIES, items);
+  return { group, changed: Object.values(items) };
+}
+
+/** Change the name of a group. If the new name is a group already, the two groups become one. */
+export async function renameGroup(from: string, to: string): Promise<{ name?: string; count: number }> {
+  const next = cleanGroup(to);
+  if (!next) return { count: 0 };
+  const settings = await getSettings();
+  const all = await listAllParties();
+  const name = (settings.groups ?? []).find((g) => sameGroup(g, next) && !sameGroup(g, from)) ?? next;
+  const items: Record<string, Party> = {};
+  for (const p of all) if (p.group && sameGroup(p.group, from)) items[p.code] = { ...p, group: name };
+  await setItems(PARTIES, items);
+  const groups: string[] = [];
+  for (const g of settings.groups ?? []) {
+    const n = sameGroup(g, from) ? name : g;
+    if (!groups.some((x) => sameGroup(x, n))) groups.push(n);
+  }
+  if (!groups.some((x) => sameGroup(x, name))) groups.push(name);
+  await saveSettings({ ...settings, groups });
+  return { name, count: Object.keys(items).length };
+}
+
+/** Delete a group. The parties stay on the lists, with no group. Gives the number of parties that were in it. */
+export async function deleteGroup(name: string): Promise<number> {
+  const settings = await getSettings();
+  const items: Record<string, Party> = {};
+  for (const p of await listAllParties()) if (p.group && sameGroup(p.group, name)) items[p.code] = { ...p, group: undefined };
+  await setItems(PARTIES, items);
+  await saveSettings({ ...settings, groups: (settings.groups ?? []).filter((g) => !sameGroup(g, name)) });
+  return Object.keys(items).length;
+}
+
+/** Change the group and the dietary needs of one party. */
+export async function setDetails(code: string, d: { group?: string; dietary?: string }): Promise<Party | null> {
+  const p = await getParty(code);
+  if (!p) return null;
+  const next: Party = { ...p };
+  if (d.group !== undefined) next.group = d.group ? ((await addGroup(d.group)) ?? undefined) : undefined;
+  if (d.dietary !== undefined) next.dietary = d.dietary.replace(/\s+/g, ' ').trim().slice(0, 300) || undefined;
+  await saveParty(next);
+  return next;
+}
+
 /** "A", "A and B", "A, B and C". */
 export const joinNames = (names: string[]) =>
   names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
@@ -272,6 +352,8 @@ export async function linkParties(codes: string[]): Promise<{ party?: Party; lin
     respondedAt: status === 'attending' || status === 'declined' ? (first(picked.map((p) => p.respondedAt)) ?? now) : undefined,
     stdSentAt: target.stdSentAt ?? first(rest.map((p) => p.stdSentAt)),
     plusOne: picked.some((p) => p.plusOne) ? true : undefined,
+    group: target.group ?? rest.find((p) => p.group)?.group,
+    dietary: picked.map((p) => p.dietary).filter(Boolean).join('; ').slice(0, 300) || undefined,
   };
   const items: Record<string, Party> = { [party.code]: party };
   for (const p of rest) items[p.code] = { ...p, mergedInto: party.code, mergedAt: now };
