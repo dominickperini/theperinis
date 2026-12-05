@@ -77,6 +77,7 @@ const said = parties.filter((p) => p.status === 'attending').length;
               <input type="hidden" name="plan" />
               <button type="submit" class="pill" data-keep-button>Keep this plan</button>
             </form>
+            <button type="button" class="pill" data-undo hidden>Undo the last move</button>
           </div>
           <p class="tp-sum" data-sum></p>
           <p class="tp-legend" data-legend></p>
@@ -85,6 +86,10 @@ const said = parties.filter((p) => p.status === 'attending').length;
               No guest is in a group yet. Without groups, the plan can only fill the tables. <a href="/wedding/admin">Make groups on the guest list</a>, then come back.
             </p>
           )}
+          <p class="small tp-how">
+            <strong>To move an invitation:</strong> drag its seats or its name to a different table. Or select it, then select the table.
+            An invitation always moves as one. A table can have too many guests for a short time: it shows in red until you move someone away.
+          </p>
           <p class="muted small">
             An invitation always stays at one table. A group sits together. When a group does not fill a table, the free seats go
             to the group that is most like it: {wedding.couple.first}'s family with {wedding.couple.second}'s family, friends with friends.
@@ -96,6 +101,7 @@ const said = parties.filter((p) => p.status === 'attending').length;
 
         <section class="card tp-left" data-left hidden>
           <h2>Not at a table</h2>
+          <p class="muted small" data-left-drop hidden>Put an invitation here to take it away from the tables.</p>
           <p class="muted small" data-left-why></p>
           <ul data-left-list></ul>
         </section>
@@ -158,6 +164,59 @@ const said = parties.filter((p) => p.status === 'attending').length;
   .tp-table li .n, .tp-left li .n { color: var(--muted); padding-left: 8px; font-variant-numeric: tabular-nums; }
   .tp-left ul { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 3px 24px; margin-top: 10px; }
   .tp-left h2 { margin-top: 0; }
+  /* ---- Move an invitation by hand ---- */
+  .tp-how { margin: 0; }
+  .tp-grid.still .tp-table { animation: none; }
+  .tp-table, .tp-left { transition: border-color 0.18s var(--ease), background-color 0.18s var(--ease), transform 0.3s var(--glide); }
+  .tp-table [data-code], .tp-left [data-code] { cursor: grab; -webkit-user-select: none; user-select: none; }
+  .tp-table li[data-code], .tp-left li[data-code] { margin: 0 -6px; padding: 2px 6px; transition: background-color 0.15s var(--ease), opacity 0.15s var(--ease); }
+  @media (hover: hover) {
+    .tp-table li[data-code]:hover, .tp-left li[data-code]:hover, .tp-table li.same, .tp-left li.same { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+  }
+  .tp-table .seat[data-code], .tp-table .arc[data-code] { transition: opacity 0.15s var(--ease), stroke-opacity 0.15s var(--ease); }
+  .tp-table .arc.same { stroke-opacity: 0.5; }
+  .tp-table li:focus-visible, .tp-left li:focus-visible, .tp-table:focus-visible { outline: 1px solid var(--text); outline-offset: 1px; }
+  /* The invitation that is in the hand: its seats on the table go pale. */
+  .tp .lifted { opacity: 0.22; }
+  .tp-table .arc.lifted { stroke-opacity: 0.1; opacity: 1; }
+  /* A table that can take the invitation, and the table below the pointer. */
+  .tp.holding .tp-table, .tp.holding .tp-left { cursor: copy; }
+  .tp.holding .tp-table [data-code], .tp.holding .tp-left [data-code] { cursor: copy; }
+  .tp-table.target, .tp-left.target { border-color: var(--accent); border-style: solid; background: color-mix(in srgb, var(--accent) 9%, var(--surface)); transform: scale(1.025); }
+  /* A table with too many guests. */
+  .tp-table.over { border-color: #b4553f; }
+  .tp-table.over .top-ring { stroke: #b4553f; }
+  .tp-table.over .t-count { fill: #8a3a28; font-weight: 600; }
+  .tp-over { margin: 0 0 6px; font-size: 0.8rem; font-weight: 600; color: #8a3a28; }
+  /* The seats that came to a table: a short pop. */
+  .tp-table .seat.landed { transform-box: fill-box; transform-origin: center; animation: tp-land 0.5s var(--glide) both; }
+  .tp-table li.landed, .tp-left li.landed { animation: tp-name 0.9s var(--ease) both; }
+  @keyframes tp-land { from { transform: scale(2.1); opacity: 0.2; } }
+  @keyframes tp-name { from { background: color-mix(in srgb, var(--accent) 28%, transparent); } }
+  /* The invitation in the hand: its seats and its name float with the pointer. */
+  .tp-float { position: fixed; z-index: 60; left: 0; top: 0; pointer-events: none; will-change: transform; }
+  .tp-float[hidden] { display: none; }
+  .tp-float .chip {
+    display: inline-flex; align-items: center; gap: 10px; max-width: min(340px, 80vw);
+    padding: 9px 14px 9px 11px; background: var(--surface); border: 1px solid var(--text); color: var(--text);
+    font-size: 0.86rem; line-height: 1.25; box-shadow: 0 10px 28px rgb(0 0 0 / 0.16);
+    transform-origin: 12px 12px; animation: tp-float 2.4s ease-in-out infinite alternate, tp-lift 0.25s var(--glide) both;
+  }
+  .tp-float .seats { display: inline-flex; flex: none; padding: 3px; border-radius: 99px; background: color-mix(in srgb, var(--g, var(--muted)) 26%, transparent); gap: 3px; }
+  .tp-float .seats i { width: 13px; height: 13px; border-radius: 50%; background: var(--g, var(--muted)); }
+  .tp-float .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tp-float .tip { color: var(--muted); font-size: 0.8rem; }
+  .tp-float button { font: inherit; font-size: 0.8rem; padding: 6px 10px; border: 1px solid var(--line); background: none; color: var(--text); cursor: pointer; pointer-events: auto; }
+  @keyframes tp-float { from { translate: 0 -3px; rotate: -2.2deg; } to { translate: 0 4px; rotate: 1.8deg; } }
+  @keyframes tp-lift { from { opacity: 0; scale: 0.8; } }
+  /* On a touch screen the invitation stays at the bottom of the screen until a table is selected. */
+  .tp-float.docked { left: 50%; top: auto; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%) !important; }
+  .tp-float.docked .chip { flex-wrap: wrap; max-width: 92vw; animation: tp-lift 0.25s var(--glide) both; }
+  .tp-float.docked .name { white-space: normal; }
+  @media (prefers-reduced-motion: reduce) {
+    .tp-float .chip, .tp-table .seat.landed, .tp-table li.landed, .tp-left li.landed { animation: none; }
+    .tp-table, .tp-left { transition: none; }
+  }
   @media (max-width: 480px) {
     .tp-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
     .tp-table { padding: 10px; }
@@ -203,15 +262,24 @@ const said = parties.filter((p) => p.status === 'attending').length;
 
     let guests: SeatParty[] = [];
     let byCode = new Map<string, SeatParty>();
-    let plans: (Plan & { kept?: boolean })[] = [];
+    // A plan that was changed by hand has "edited". "undo" has the moves, the last one at the end (from -1: not at a table).
+    type Shown = Plan & { kept?: boolean; edited?: boolean; undo?: { code: string; from: number; place: number }[] };
+    let plans: Shown[] = [];
     let at = 0;
+    let fresh = true; // The tables come in with a fade only when a plan shows for the first time.
+    let landed = ''; // The invitation that moved last: its seats get a short pop.
+    const root = $('.tp');
+    const undo = $<HTMLButtonElement>('[data-undo]');
+    const leftDrop = $('[data-left-drop]');
 
     // ---- One table as a picture: the seats go around the table, in the colour of the group ----
     const picture = (no: number, parties: SeatParty[], S: number) => {
       const R = 80;
-      const r = Math.min(10, (Math.PI * R) / S / 1.45);
+      // A table with too many guests shows all of them: the seats get smaller.
+      const N = Math.max(S, parties.reduce((a, p) => a + p.seats, 0));
+      const r = Math.min(10, (Math.PI * R) / N / 1.45);
       const point = (i: number, rad = R) => {
-        const a = ((i / S) * 360 - 90) * (Math.PI / 180);
+        const a = ((i / N) * 360 - 90) * (Math.PI / 180);
         return [100 + rad * Math.cos(a), 100 + rad * Math.sin(a)].map((v) => Math.round(v * 10) / 10);
       };
       let i = 0;
@@ -220,19 +288,20 @@ const said = parties.filter((p) => p.status === 'attending').length;
       for (const p of parties) {
         const style = color(p.group) ? ` style="--g:${color(p.group)}"` : '';
         const first = i;
-        const last = Math.min(S, i + p.seats) - 1;
+        const last = i + p.seats - 1;
+        const pop = p.code === landed ? ' landed' : '';
         if (last > first) {
           const [x1, y1] = point(first);
           const [x2, y2] = point(last);
-          arcs += `<path class="arc"${style} stroke-width="${Math.round(r * 2 + 5)}" d="M${x1} ${y1}A${R} ${R} 0 ${(last - first) / S > 0.5 ? 1 : 0} 1 ${x2} ${y2}"/>`;
+          arcs += `<path class="arc" data-code="${esc(p.code)}"${style} stroke-width="${Math.round(r * 2 + 5)}" d="M${x1} ${y1}A${R} ${R} 0 ${(last - first) / N > 0.5 ? 1 : 0} 1 ${x2} ${y2}"/>`;
         }
         for (; i <= last; i += 1) {
           const [x, y] = point(i);
-          dots += `<circle class="seat"${style} cx="${x}" cy="${y}" r="${Math.round(r * 10) / 10}"><title>${esc(p.name)}</title></circle>`;
+          dots += `<circle class="seat${pop}" data-code="${esc(p.code)}"${style} cx="${x}" cy="${y}" r="${Math.round(r * 10) / 10}"><title>${esc(p.name)} (${p.seats})</title></circle>`;
         }
       }
       const used = i;
-      for (; i < S; i += 1) {
+      for (; i < N; i += 1) {
         const [x, y] = point(i);
         dots += `<circle class="seat free" cx="${x}" cy="${y}" r="${Math.round((r - 1) * 10) / 10}"/>`;
       }
@@ -245,6 +314,11 @@ const said = parties.filter((p) => p.status === 'attending').length;
       if (!plan) return;
       let seated = 0;
       let mixed = 0;
+      let free = 0;
+      let over = 0;
+      const row = (p: SeatParty) =>
+        `<li data-code="${esc(p.code)}" tabindex="0"${p.code === landed ? ' class="landed"' : ''}><i class="dot"${color(p.group) ? ` style="--g:${color(p.group)}"` : ''}></i><span>${esc(p.name)}</span><span class="n">${p.seats}</span></li>`;
+      grid.classList.toggle('still', !fresh);
       grid.innerHTML = plan.tables
         .map((codes, n) => {
           const parties = codes.map((c) => byCode.get(c)!).filter(Boolean);
@@ -252,40 +326,202 @@ const said = parties.filter((p) => p.status === 'attending').length;
           const kinds = new Map<string, number>();
           for (const p of parties) kinds.set(p.group, (kinds.get(p.group) ?? 0) + p.seats);
           const names = [...kinds].sort((a, b) => b[1] - a[1]).map(([g]) => g || 'No group');
-          seated += parties.reduce((a, p) => a + p.seats, 0);
+          const here = parties.reduce((a, p) => a + p.seats, 0);
+          seated += here;
+          free += Math.max(0, S - here);
+          if (here > S) over += 1;
           if (kinds.size > 1) mixed += 1;
-          return `<article class="tp-table${parties.length ? '' : ' empty'}" style="--n:${n}">${picture(n + 1, parties, S)}<p class="tp-kinds">${esc(names.join(' + '))}</p><ul>${parties
-            .map((p) => `<li><i class="dot"${color(p.group) ? ` style="--g:${color(p.group)}"` : ''}></i><span>${esc(p.name)}</span><span class="n">${p.seats}</span></li>`)
-            .join('')}</ul></article>`;
+          return `<article class="tp-table${parties.length ? '' : ' empty'}${here > S ? ' over' : ''}" data-table="${n}" tabindex="0" style="--n:${n}">${picture(n + 1, parties, S)}${
+            here > S ? `<p class="tp-over">${count(here - S, 'guest')} too many</p>` : ''
+          }<p class="tp-kinds">${esc(names.join(' + '))}</p><ul>${parties.map(row).join('')}</ul></article>`;
         })
         .join('');
+      fresh = false;
 
       const total = guests.reduce((a, p) => a + p.seats, 0);
       const room = plan.tables.length * S;
       const leftSeats = plan.left.reduce((a, c) => a + (byCode.get(c)?.seats ?? 0), 0);
-      which.innerHTML = plan.kept ? `The plan that you kept<small>${esc(data.keptOn)}</small>` : `Plan ${plans.filter((p) => !p.kept).indexOf(plan) + 1} of ${plans.filter((p) => !p.kept).length}`;
+      const changed = plan.edited ? '<small>changed by hand, not saved</small>' : '';
+      which.innerHTML = plan.kept ? `The plan that you kept${changed || `<small>${esc(data.keptOn)}</small>`}` : `Plan ${plans.filter((p) => !p.kept).indexOf(plan) + 1} of ${plans.filter((p) => !p.kept).length}${changed}`;
       sum.innerHTML =
         `<strong>${count(seated, 'guest')}</strong> at ${count(plan.tables.filter((t) => t.length).length, 'table')}. ` +
-        `${count(Math.max(0, room - seated), 'free seat')}. ${mixed ? `${count(mixed, 'table has', 'tables have')} more than one group.` : 'Each table has one group.'}` +
+        `${count(free, 'free seat')}. ${mixed ? `${count(mixed, 'table has', 'tables have')} more than one group.` : 'Each table has one group.'}` +
+        (over ? ` <span class="warn">${count(over, 'table has', 'tables have')} too many guests.</span>` : '') +
         (leftSeats ? ` <span class="warn">${count(leftSeats, 'guest has', 'guests have')} no table (${total} guests, ${room} seats).</span>` : '');
-      leftCard.hidden = plan.left.length === 0;
-      if (plan.left.length) {
-        $('[data-left-why]').textContent = plan.kept
+      // The card shows also while an invitation is in the hand, so that it can go off the tables.
+      leftCard.hidden = plan.left.length === 0 && !held;
+      leftDrop.hidden = plan.left.length > 0;
+      $('[data-left-why]').hidden = plan.left.length === 0;
+      $('[data-left-why]').textContent = plan.edited
+        ? 'These invitations have no table. Move each one to a table.'
+        : plan.kept
           ? 'These invitations are not in the plan that you kept (the guest list changed), or they did not fit.'
           : 'There are not enough free seats for these invitations, or the invitation is larger than one table. Add tables or seats.';
-        $('[data-left-list]').innerHTML = plan.left
-          .map((c) => byCode.get(c)!)
-          .filter(Boolean)
-          .map((p) => `<li><i class="dot"${color(p.group) ? ` style="--g:${color(p.group)}"` : ''}></i><span>${esc(p.name)}</span><span class="n">${p.seats}</span></li>`)
-          .join('');
-      }
-      keepButton.disabled = !!plan.kept || seated === 0;
-      keepButton.textContent = plan.kept ? 'This plan is kept' : 'Keep this plan';
+      $('[data-left-list]').innerHTML = plan.left.map((c) => byCode.get(c)!).filter(Boolean).map(row).join('');
+      const saved = !!plan.kept && !plan.edited;
+      keepButton.disabled = saved || seated === 0;
+      keepButton.textContent = saved ? 'This plan is kept' : 'Keep this plan';
       next.disabled = plans.length < 2;
+      undo.hidden = !plan.undo?.length;
     };
+
+    // ---- Move an invitation by hand ----
+    // With a mouse: drag the seats or the name to a table. Or click it (it floats with the pointer), then click a table.
+    // With a finger: tap it (it shows at the bottom of the screen), then tap a table.
+    // An invitation always moves as one. A table can get too many guests: the plan shows that.
+    let held: { code: string; from: number; drag: boolean } | null = null;
+    let press: { code: string; x: number; y: number } | null = null;
+    let dragged = false; // A drag ended: the click that follows does nothing.
+    let touch = false;
+    const float = document.createElement('div');
+    float.className = 'tp-float';
+    float.hidden = true;
+    document.body.append(float);
+    const tableOf = (plan: Shown, code: string) => plan.tables.findIndex((t) => t.includes(code));
+    const marks = (cls: string, code: string | null) => {
+      root.querySelectorAll(`.${cls}`).forEach((el) => el.classList.remove(cls));
+      if (code) root.querySelectorAll(`[data-code="${CSS.escape(code)}"]`).forEach((el) => el.classList.add(cls));
+    };
+    const aim = (el: Element | null) => {
+      root.querySelectorAll('.target').forEach((t) => t.classList.remove('target'));
+      const zone = held ? el?.closest<HTMLElement>('[data-table], [data-left]') : null;
+      // The table that the invitation is at is not a target.
+      if (zone && Number(zone.dataset.table ?? -1) !== held!.from) zone.classList.add('target');
+      return zone ?? null;
+    };
+    const follow = (x: number, y: number) => { float.style.transform = `translate(${Math.round(x + 14)}px, ${Math.round(y + 12)}px)`; };
+    const hold = (code: string, drag: boolean, x: number, y: number) => {
+      const plan = plans[at];
+      const p = byCode.get(code);
+      if (!plan || !p) return;
+      held = { code, from: tableOf(plan, code), drag };
+      root.classList.add('holding');
+      marks('same', null);
+      marks('lifted', code);
+      const g = color(p.group) ? ` style="--g:${color(p.group)}"` : '';
+      float.classList.toggle('docked', touch);
+      float.innerHTML = `<div class="chip"><span class="seats"${g}>${'<i></i>'.repeat(Math.min(p.seats, 12))}</span><span class="name">${esc(p.name)}</span>${
+        touch ? '<span class="tip">Tap a table.</span><button type="button" data-cancel>Cancel</button>' : ''
+      }</div>`;
+      float.hidden = false;
+      if (!touch) follow(x, y);
+      if (leftCard.hidden) {
+        leftCard.hidden = false;
+        leftDrop.hidden = plan.left.length > 0;
+      }
+    };
+    const release = () => {
+      held = null;
+      press = null;
+      float.hidden = true;
+      root.classList.remove('holding');
+      marks('lifted', null);
+      aim(null);
+      const plan = plans[at];
+      if (plan) leftCard.hidden = plan.left.length === 0;
+    };
+    /** Puts the invitation at a table (to: the table, or -1 for "not at a table"). */
+    const place = (plan: Shown, code: string, to: number, where = -1) => {
+      plan.tables = plan.tables.map((t) => t.filter((c) => c !== code));
+      plan.left = plan.left.filter((c) => c !== code);
+      const list = to < 0 ? plan.left : plan.tables[to];
+      if (where < 0 || where > list.length) list.push(code);
+      else list.splice(where, 0, code);
+    };
+    const drop = (zone: HTMLElement | null) => {
+      const plan = plans[at];
+      const h = held;
+      release();
+      if (!plan || !h || !zone) return;
+      const to = zone.dataset.table !== undefined ? Number(zone.dataset.table) : -1;
+      if (to === h.from || (to >= 0 && !plan.tables[to])) return;
+      const was = h.from < 0 ? plan.left.indexOf(h.code) : plan.tables[h.from].indexOf(h.code);
+      place(plan, h.code, to);
+      plan.edited = true;
+      (plan.undo ??= []).push({ code: h.code, from: h.from, place: was });
+      landed = h.code;
+      draw();
+      landed = '';
+    };
+    undo.addEventListener('click', () => {
+      const plan = plans[at];
+      const last = plan?.undo?.pop();
+      if (!plan || !last) return;
+      place(plan, last.code, last.from, last.place);
+      landed = last.code;
+      draw();
+      landed = '';
+    });
+
+    root.addEventListener('pointerdown', (e) => {
+      touch = e.pointerType === 'touch';
+      if (touch || e.button !== 0 || held) return;
+      const el = (e.target as Element).closest<HTMLElement>('[data-code]');
+      if (!el) return;
+      press = { code: el.dataset.code!, x: e.clientX, y: e.clientY };
+      // No text selection while the invitation moves.
+      e.preventDefault();
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (press && !held && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) hold(press.code, true, e.clientX, e.clientY);
+      if (!held) {
+        // The seats and the name of one invitation light up together.
+        const code = (e.target instanceof Element && root.contains(e.target) ? e.target.closest<HTMLElement>('[data-code]')?.dataset.code : null) ?? null;
+        if (!press && e.pointerType !== 'touch' && (root.querySelector('.same')?.getAttribute('data-code') ?? null) !== code) marks('same', code);
+        return;
+      }
+      if (touch) return;
+      follow(e.clientX, e.clientY);
+      aim(document.elementFromPoint(e.clientX, e.clientY));
+    });
+    document.addEventListener('pointerup', (e) => {
+      press = null;
+      if (held?.drag) {
+        dragged = true;
+        // The click that follows a drag comes right after this. If it does not come, forget the drag.
+        setTimeout(() => { dragged = false; }, 0);
+        drop(aim(document.elementFromPoint(e.clientX, e.clientY)));
+      }
+      // A click with no move: the click event selects the invitation.
+    });
+    document.addEventListener('pointercancel', () => { if (held?.drag) release(); press = null; });
+    document.addEventListener('click', (e) => {
+      const el = e.target as Element;
+      if (dragged) {
+        dragged = false;
+        return;
+      }
+      if (el.closest('[data-cancel]')) return release();
+      if (held) {
+        // The second click: a table, or "not at a table". A click on a different place puts the invitation back.
+        const zone = el.closest<HTMLElement>('[data-table], [data-left]');
+        return drop(root.contains(zone) ? zone : null);
+      }
+      const pick = el.closest<HTMLElement>('[data-code]');
+      if (pick && root.contains(pick)) hold(pick.dataset.code!, false, (e as MouseEvent).clientX, (e as MouseEvent).clientY);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && held) return release();
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || !root.contains(el)) return;
+      if (held && el.matches('[data-table]')) {
+        e.preventDefault();
+        const n = el.dataset.table;
+        drop(el);
+        root.querySelector<HTMLElement>(`[data-table="${n}"]`)?.focus();
+      } else if (!held && el.matches('li[data-code]')) {
+        e.preventDefault();
+        const box = el.getBoundingClientRect();
+        hold(el.dataset.code!, false, box.left, box.bottom);
+      }
+    });
+    window.addEventListener('blur', () => { if (held?.drag) release(); });
 
     // ---- Make the plans for the settings that show ----
     const build = (showKept: boolean) => {
+      release();
+      fresh = true;
       const T = whole(tablesIn, 15);
       const S = whole(seatsIn, 10);
       guests = guestsFor(who.value);
@@ -308,7 +544,9 @@ const said = parties.filter((p) => p.status === 'attending').length;
     };
 
     next.addEventListener('click', () => {
+      release();
       at = (at + 1) % plans.length;
+      fresh = true;
       draw();
     });
     [who, tablesIn, seatsIn].forEach((el) => el.addEventListener('change', () => build(false)));
