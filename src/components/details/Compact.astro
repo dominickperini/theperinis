@@ -63,8 +63,9 @@ const pic = {
     <g class="a-drop" style="--i:2"><g class="x-lid"><rect class="m" x="30" y="40" width="60" height="10"/><rect class="y" x="56" y="40" width="8" height="10"/>
     <path class="y a-pop" style="--i:5" d="M60 40c-4-10-18-12-18-5s12 6 18 5zM60 40c4-10 18-12 18-5s-12 6-18 5z"/></g></g>${ground}`,
 };
-// The words of the headline come up one at a time.
-const say = ['Here’s', 'what', 'you', 'need', 'to', 'know'];
+// The words of the headline come up one at a time. The two lines are fixed,
+// so a word cannot go to a different line when the fonts load.
+const say = [['Here’s', 'what', 'you'], ['need', 'to', 'know']];
 // Days to go. The page counts again in the browser, so this is only the start value.
 const daysToGo = Math.max(0, Math.ceil((Date.parse(wedding.dateISO) - Date.now()) / 86400000));
 const near = travel.thingsToDo.join(', ');
@@ -74,9 +75,13 @@ const near = travel.thingsToDo.join(', ');
   <header class="intro-head">
     <div class="intro-words">
     <p class="eyebrow">The details</p>
-    <h1 class="say" aria-label="Here’s what you need to know.">
-      {say.map((w, i) => (
-        <Fragment><span class="w" aria-hidden="true"><span style={`--i:${i}`}>{w === 'need' ? <em>{w}</em> : w}{i === say.length - 1 && <span class="stop">.</span>}</span></span>{' '}</Fragment>
+    <h1 class="say" aria-label="Here’s what you need to know." data-say>
+      {say.map((line, l) => (
+        <span class="line" aria-hidden="true">
+          {line.map((w, i) => (
+            <Fragment><span class="w" style={`--i:${l * 3 + i}`}>{w === 'need' ? <em>{w}</em> : w}{w === 'know' && <span class="stop">.</span>}</span>{' '}</Fragment>
+          ))}
+        </span>
       ))}
     </h1>
     </div>
@@ -189,14 +194,17 @@ const near = travel.thingsToDo.join(', ');
     .intro-head :global(.intro-photo .frame) { aspect-ratio: 5 / 4 !important; }
   }
   .intro-head .eyebrow { color: var(--accent); margin: 0 0 12px; animation: fact-in 0.6s var(--glide) both; }
-  .say { font-size: clamp(2.900rem, 8vw, 6rem); line-height: 1; letter-spacing: -0.02em; margin: 0 0 clamp(22px, 3vw, 36px); max-width: 13ch; text-wrap: balance; }
-  /* The words come up one at a time. There is no window around a word, so no letter can be cut in any font. */
+  .say { font-size: clamp(2.6rem, 8vw, 6rem); line-height: 1; letter-spacing: -0.02em; margin: 0 0 clamp(22px, 3vw, 36px); }
+  /* Two fixed lines. The words stay hidden until the fonts are there (the script adds "go"),
+     then each word comes up with opacity and transform only. Thus no word changes its place while it shows. */
+  .say .line { display: block; white-space: nowrap; }
   .say .w { display: inline-block; }
-  .say .w > span { display: inline-block; transform-origin: left bottom; animation: word-up 0.8s var(--glide) both; animation-delay: calc(0.1s + var(--i) * 0.07s); }
   .say em { font-style: italic; color: var(--accent); padding-right: 0.04em; }
-  .say .stop { display: inline-block; color: var(--gold); transform-origin: center 85%; animation: stop-in 0.9s var(--spring) 0.95s both; }
-  @keyframes word-up { from { opacity: 0; transform: translateY(0.45em) rotate(4deg); } }
-  @keyframes stop-in { from { transform: translateY(-0.9em) scale(0.4); opacity: 0; } 30% { opacity: 1; } }
+  .say .stop { display: inline-block; color: var(--gold); }
+  :global(.js) .say:not(.go) .w { opacity: 0; }
+  .say.go .w { animation: word-up 0.7s var(--glide) both; animation-delay: calc(var(--i) * 0.07s); }
+  .say.go .stop { animation: word-up 0.6s var(--glide) 0.75s both; }
+  @keyframes word-up { from { opacity: 0; transform: translateY(0.35em); } }
   @keyframes fact-in { from { opacity: 0; transform: translateY(10px); } }
   @keyframes rule-in { from { transform: scaleX(0); } }
 
@@ -211,14 +219,15 @@ const near = travel.thingsToDo.join(', ');
   .togo .big { color: var(--accent); white-space: nowrap; }
   .togo[hidden] { display: none; }
   /* The number counts up to the days that remain. It is plain text, so nothing can be cut. */
-  .count { font-variant-numeric: tabular-nums lining-nums; }
+  .count { display: inline-block; font-variant-numeric: tabular-nums lining-nums; }
   @media (max-width: 760px) {
     .specs { grid-template-columns: 1fr 1fr; row-gap: 14px; }
     .specs > div + div:nth-child(odd) { border-left: 0; padding-left: 0; }
     .specs > div + div:nth-child(n + 3) { border-top: 1px solid var(--line); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .intro-head .eyebrow, .say .w > span, .say .stop, .specs::before, .specs > div { animation: none; }
+    .intro-head .eyebrow, .say.go .w, .say.go .stop, .specs::before, .specs > div { animation: none; }
+    :global(.js) .say:not(.go) .w { opacity: 1; }
   }
 
   /* ---------- Questions: short, in columns ---------- */
@@ -346,6 +355,19 @@ const near = travel.thingsToDo.join(', ');
 </style>
 
 <script>
+  // 0. Wait for the fonts of the headline (1.8 seconds at most), so that the words do not
+  //    change their place when a font comes in while they show.
+  const say = document.querySelector<HTMLElement>('[data-say]');
+  const ready: Promise<unknown> = (() => {
+    const fonts = document.fonts;
+    if (!say || !fonts?.load) return Promise.resolve();
+    const cs = getComputedStyle(say);
+    const face = `${cs.fontWeight} 1em ${cs.fontFamily}`;
+    const loaded = Promise.all([fonts.load(face, 'Here’s what you to know.'), fonts.load(`italic ${face}`, 'need')]).catch(() => undefined);
+    return Promise.race([loaded, new Promise((ok) => setTimeout(ok, 1800))]);
+  })();
+  ready.then(() => say?.classList.add('go'));
+
   // 1. The number of days to go: counted now, then it counts up the last days into place.
   const togo = document.querySelector<HTMLElement>('.togo');
   const count = togo?.querySelector<HTMLElement>('[data-count]');
@@ -357,17 +379,21 @@ const near = travel.thingsToDo.join(', ');
       count.textContent = String(days);
       const from = Math.max(0, days - 30);
       if (from < days && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        const START = 900; // After the four facts come in.
-        const TIME = 1300;
-        let t0 = 0;
-        count.textContent = String(from);
-        const step = (t: number) => {
-          t0 ||= t;
-          const k = Math.min(1, Math.max(0, (t - t0 - START) / TIME));
-          count.textContent = String(Math.round(from + (days - from) * (1 - (1 - k) ** 3)));
-          if (k < 1) requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
+        ready.then(() => {
+          // The box keeps the width of the last number, so the word "days" does not move.
+          count.style.minWidth = `${Math.ceil(count.getBoundingClientRect().width) + 2}px`;
+          const START = 700; // After the four facts come in.
+          const TIME = 1300;
+          let t0 = 0;
+          count.textContent = String(from);
+          const step = (t: number) => {
+            t0 ||= t;
+            const k = Math.min(1, Math.max(0, (t - t0 - START) / TIME));
+            count.textContent = String(Math.round(from + (days - from) * (1 - (1 - k) ** 3)));
+            if (k < 1) requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
       }
     }
   }
