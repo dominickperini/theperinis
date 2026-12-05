@@ -2,7 +2,7 @@
 import Layout from '../../../layouts/Layout.astro';
 import Photo from '../../../components/Photo.astro';
 import { wedding } from '../../../data/wedding';
-import { hero } from '../../../data/media';
+import { saveTheDate } from '../../../data/media';
 import { findParties, getParty, normalizeCode, type Party } from '../../../lib/guests';
 import { getAddress } from '../../../lib/addresses';
 
@@ -60,7 +60,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 >
   <!-- The electronic save-the-date. Guests come here from our text or email. -->
   <section class="std wide" aria-labelledby="std-title">
-    <Photo media={hero} eager ratio="4 / 5" class="std-photo" sizes="(min-width: 900px) 40vw, 90vw" />
+    <Photo media={saveTheDate} eager ratio="1305 / 1975" class="std-photo" sizes="(min-width: 900px) 40vw, 90vw" />
     <div class="std-words">
       <p class="eyebrow">{party ? `For ${party.name}` : 'Save the date'}</p>
       <h1 id="std-title" class="std-names">
