@@ -1,7 +1,7 @@
 ---
 import Layout from '../../../layouts/Layout.astro';
 import { isAdmin } from '../../../lib/auth';
-import { backfill, getSettings, groupColor, groupNames, linkedParties, listParties, stats, type Party, type Settings } from '../../../lib/guests';
+import { GROUP_PALETTE, backfill, getSettings, groupColor, groupNames, linkedParties, listParties, stats, type Party, type Settings } from '../../../lib/guests';
 import { listRsvps } from '../../../lib/rsvp';
 import { listAddresses, type Address } from '../../../lib/addresses';
 import { recentChanges, type LogEntry } from '../../../lib/adminlog';
@@ -58,7 +58,7 @@ const rsvpText = (p: Party) =>
   ({ not_invited: '', invited: 'Waiting', attending: `Yes · ${p.attending}`, declined: 'No' })[p.status];
 const membersOf = (p: Party) => linked.get(p.code) ?? [];
 // Each group has a colour. It keeps that colour when we change the order of the groups.
-const COLORS = ['#55653f', '#b08a3e', '#4f6b7a', '#a3553f', '#7b5a7a', '#3f6b5c', '#8a6d4b', '#6b6f7a'];
+const COLORS = GROUP_PALETTE;
 const colorOf = (group?: string) => (group ? COLORS[groupColor(settings, groups, group) % COLORS.length] : 'transparent');
 const inGroup = (g: string) => parties.filter((p) => (p.group ?? '') === g);
 const groupCards = [
@@ -219,6 +219,7 @@ const lists = [
             <h1>Guest list</h1>
             <div class="links">
               <a class="button" href="/wedding/admin/save-the-dates">Send the save the dates</a>
+              <a href="/wedding/admin/tables">Table plan</a>
               <form method="post" action="/api/admin">
                 <input type="hidden" name="action" value="logout" />
                 <button class="link" type="submit">Log out</button>
@@ -512,6 +513,17 @@ const lists = [
             <button type="button" class="link" data-bulk-clear>Clear</button>
           </div>
           <form id="quick" method="post" action="/api/admin" hidden></form>
+
+          {parties.length > 0 && (
+            <section class="card" id="tables">
+              <h2>Tables</h2>
+              <p>
+                The table plan puts the guests at 15 tables with 10 seats each. A group sits together, and free seats go to the
+                group that is most like it. A button shows a different plan, and you can keep the one that you like.
+              </p>
+              <a class="button" href="/wedding/admin/tables">Open the table plan</a>
+            </section>
+          )}
 
           {log.length > 0 && (
             <section class="card" id="changes">

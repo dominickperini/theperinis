@@ -29,6 +29,7 @@ import {
 } from '../../../lib/guests';
 import { getAddress, saveAddress } from '../../../lib/addresses';
 import { logChange } from '../../../lib/adminlog';
+import { keepPlan } from '../../../lib/tables';
 
 export const prerender = false;
 
@@ -37,7 +38,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const form = await request.formData();
   const action = String(form.get('action') ?? '');
   // Pages that post here can ask to come back to themselves.
-  const back = form.get('back') === 'save-the-dates' ? '/wedding/admin/save-the-dates' : '/wedding/admin';
+  const back =
+    form.get('back') === 'save-the-dates' ? '/wedding/admin/save-the-dates' : form.get('back') === 'tables' ? '/wedding/admin/tables' : '/wedding/admin';
   const tab = back.endsWith('save-the-dates') && form.get('list') === 'B' ? '&list=B' : '';
   const to = (msg: string, codes: string[] = []) =>
     redirect(`${back}?msg=${encodeURIComponent(msg)}${tab}${codes.length ? `&hl=${codes.slice(0, 40).join(',')}` : ''}`, 303);
@@ -262,6 +264,31 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     case 'delete': {
       const gone = await deleteParty(String(form.get('code') ?? ''));
       return gone ? done(`Deleted the invitation for ${gone.name}.`) : fail(missing);
+    }
+    case 'tables-keep': {
+      // Keep one table plan. This writes only the plan: no guest data changes.
+      let raw: { who?: unknown; tableCount?: unknown; seats?: unknown; tables?: unknown };
+      try {
+        raw = JSON.parse(String(form.get('plan') ?? ''));
+      } catch {
+        return fail('The table plan was not saved. Please try again.');
+      }
+      const whole = (v: unknown, low: number, high: number, start: number) => {
+        const n = Number.parseInt(String(v), 10);
+        return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : start;
+      };
+      const who = raw.who === 'AB' || raw.who === 'yes' ? raw.who : 'A';
+      const tableCount = whole(raw.tableCount, 1, 60, 15);
+      const seats = whole(raw.seats, 2, 30, 10);
+      const known = new Map((await listParties()).map((p) => [p.code, p]));
+      const used = new Set<string>();
+      const tables = (Array.isArray(raw.tables) ? raw.tables : []).slice(0, tableCount).map((t) =>
+        (Array.isArray(t) ? t : []).map(String).filter((c) => known.has(c) && !used.has(c) && !!used.add(c)),
+      );
+      if (!used.size) return fail('The table plan has no names. Nothing changed.');
+      await keepPlan({ who, tableCount, seats, tables });
+      const full = tables.filter((t) => t.length).length;
+      return done(`Kept the table plan: ${used.size} ${used.size === 1 ? 'invitation' : 'invitations'} at ${full} ${full === 1 ? 'table' : 'tables'}.`);
     }
     case 'settings': {
       const capacity = Number.parseInt(String(form.get('capacity') ?? ''), 10);
