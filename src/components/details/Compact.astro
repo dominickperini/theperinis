@@ -2,6 +2,8 @@
 // The Details page: all that a guest needs on about two screens, as a board
 // of tiles. Each tile has a small flat picture. Nothing needs a click.
 import Arrow from '../Arrow.astro';
+import Photo from '../Photo.astro';
+import { detailsPhoto } from '../../data/media';
 import { schedule, travel, wedding, registry, faq } from '../../data/wedding';
 
 const [weekday, ...rest] = wedding.date.split(', ');
@@ -11,44 +13,58 @@ const days = schedule.map((d) => ({ ...d, short: d.day.split(',')[0] }));
 
 // ---- Flat pictures on a 120 x 96 grid. Moss, light moss, granite,
 // and one small gold item in each. The ground is at y = 84. ----
-const ground = `<path class="ground" d="M4 84.500h112"/>`;
+const ground = `<path class="ground" d="M4 84.5h112"/>`;
+// Class names: a-* = how a part comes in. k-* = a small motion that does not
+// stop while the tile is in view. x-* = a part that shows only when the tile
+// "plays" (pointer on the tile, or one time when the picture comes into view).
+const dot = (c: string, cx: number, cy: number, x: number, y: number, i: number, r = 2.2) =>
+  `<circle class="${c} x-dot" style="--x:${x}px;--y:${y}px;--i:${i}" cx="${cx}" cy="${cy}" r="${r}"/>`;
+const star = (x: number, y: number, i: number) =>
+  `<path class="y x-star" style="--i:${i}" d="M${x} ${y - 5}l1.3 3.7 3.7 1.3-3.7 1.3-1.3 3.7-1.3-3.7-3.700-1.300 3.700-1.300z"/>`;
 const pic = {
-  // An envelope: the flap closes, then the seal.
-  reply: `<rect class="l a-rise" x="24" y="32" width="72" height="52"/>
+  // An envelope: the flap closes, then the seal. Play: it opens and a heart comes out.
+  reply: `<defs><clipPath id="pc-env"><rect x="0" y="-30" width="120" height="62"/></clipPath></defs>
+    <rect class="l a-rise" x="24" y="32" width="72" height="52"/>
     <path class="m a-fold" style="--i:2" d="M24 32h72L60 62z"/>
-    <circle class="y a-pop" style="--i:4" cx="60" cy="60" r="6"/>${ground}`,
-  // Mountains: the sun comes up and a plane comes in.
-  travel: `<circle class="y a-rise" style="--i:3" cx="90" cy="26" r="9"/>
+    <circle class="y a-pop" style="--i:4" cx="60" cy="60" r="6"/>
+    <g clip-path="url(#pc-env)"><path class="y x-heart" d="M60 52c-11-7.300-11-16-5.500-16 2.700 0 4.900 2 5.500 4 .6-2 2.800-4 5.500-4 5.500 0 5.500 8.700-5.500 16z"/></g>${ground}`,
+  // Mountains: the sun comes up and a plane comes in. Play: the plane flies on.
+  travel: `<g class="a-rise" style="--i:3"><circle class="y k-pulse" cx="90" cy="26" r="9"/></g>
     <path class="l a-rise" d="M8 84l34-48 34 48z"/>
     <path class="m a-rise" style="--i:1" d="M38 84l34-42 38 42z"/>
     <path class="p a-rise" style="--i:1" d="M72 42l-8.100 10 4.100 3 4-4 4 4 4.200-3.700z"/>
-    <g class="a-fly" style="--i:4"><g transform="translate(30 20) rotate(72) scale(0.8) translate(-12 -12)"><path class="g" d="M12 2c.8 0 1.3.9 1.3 2v5.2l7.7 4.500v2l-7.700-2.300v4.800l2.300 1.700V21L12 20l-3.600 1v-1.100l2.300-1.700v-4.800L3 15.700v-2l7.700-4.500V4c0-1.100.5-2 1.300-2z"/></g></g>${ground}`,
-  // A cabin in the pines: the window lights and the moon comes up.
+    <g class="a-fly" style="--i:4"><g class="k-bob"><g transform="translate(30 20) rotate(72) scale(0.8) translate(-12 -12)"><path class="g" d="M12 2c.8 0 1.3.9 1.3 2v5.2l7.7 4.500v2l-7.700-2.300v4.800l2.300 1.700V21L12 20l-3.600 1v-1.100l2.300-1.700v-4.800L3 15.700v-2l7.700-4.500V4c0-1.100.5-2 1.300-2z"/></g></g></g>${ground}`,
+  // A cabin in the pines: the window lights and the moon comes up. Play: stars.
   stay: `<path class="l a-rise" d="M12 84l12-28 12 28zM16 64l8-20 8 20z"/>
     <path class="l a-rise" style="--i:1" d="M86 84l11-26 11 26zM90 66l7-18 7 18z"/>
     <path class="m a-rise" style="--i:1" d="M32 84l28-56 28 56z"/>
     <path class="p a-rise" style="--i:1" d="M54 84V68h12v16z"/>
-    <circle class="y a-pop" style="--i:4" cx="60" cy="54" r="5"/>
-    <path class="g a-rise" style="--i:3" d="M100 14a9 9 0 1 0 6 16 7.500 7.500 0 0 1-6-16z"/>${ground}`,
-  // The castle: the flag goes out.
+    <g class="a-pop" style="--i:4"><circle class="y k-glow" cx="60" cy="54" r="5"/></g>
+    <g class="a-rise" style="--i:3"><path class="g x-rock" d="M100 14a9 9 0 1 0 6 16 7.500 7.500 0 0 1-6-16z"/></g>
+    ${star(22, 24, 0)}${star(46, 12, 1)}${star(78, 22, 2)}${ground}`,
+  // The castle: the flag goes out. Play: a burst above the gate.
   days: `<path class="l a-rise" d="M24 84V40h-2v-8h5v4h4v-4h4v4h4v-4h5v8h-2v44z"/>
     <path class="l a-rise" style="--i:1" d="M78 84V40h-2v-8h5v4h4v-4h4v4h4v-4h5v8h-2v44z"/>
     <path class="m a-rise" style="--i:2" d="M40 84V46h6v4h6v-4h6v4h4v-4h6v4h6v-4h6v38z"/>
     <path class="p a-rise" style="--i:2" d="M54 84V72a6 6 0 0 1 12 0v12z"/>
     <path class="g a-rise" style="--i:1" d="M86.500 32V12h1v20z"/>
-    <path class="y a-unfurl" style="--i:5" d="M88 12l13 4.500-13 4.500z"/>${ground}`,
-  // A compass: the needle turns and stops.
+    <g class="a-unfurl" style="--i:5"><path class="y k-wave" d="M88 12l13 4.500-13 4.500z"/></g>
+    ${dot('y', 60, 26, 0, -14, 0)}${dot('m', 60, 26, 12, -8, 1)}${dot('l', 60, 26, 13, 5, 2, 1.8)}${dot('y', 60, 26, -12, -8, 3, 1.8)}${dot('m', 60, 26, -13, 5, 4)}${ground}`,
+  // A compass: the needle turns and stops. Play: one full turn.
   know: `<circle class="l a-rise" cx="60" cy="50" r="34"/>
     <circle class="p a-rise" cx="60" cy="50" r="27"/>
     <path class="g a-rise" d="M59.500 25h1v5h-1zM59.500 70h1v5h-1zM35 49.500h5v1h-5zM80 49.500h5v1h-5z"/>
-    <g class="a-spin" style="--i:2"><path class="m" d="M60 29l6 21H54z"/><path class="y" d="M60 71l6-21H54z"/></g>
+    <g class="a-spin" style="--i:2"><g class="k-swing"><path class="m" d="M60 29l6 21H54z"/><path class="y" d="M60 71l6-21H54z"/></g></g>
     <circle class="g a-rise" cx="60" cy="50" r="2"/>${ground}`,
-  // A gift: the lid comes down, then the bow.
+  // A gift: the lid comes down, then the bow. Play: the lid lifts.
   gifts: `<rect class="l a-rise" x="34" y="50" width="52" height="34"/>
     <rect class="y a-rise" x="56" y="50" width="8" height="34"/>
-    <g class="a-drop" style="--i:2"><rect class="m" x="30" y="40" width="60" height="10"/><rect class="y" x="56" y="40" width="8" height="10"/></g>
-    <path class="y a-pop" style="--i:5" d="M60 40c-4-10-18-12-18-5s12 6 18 5zM60 40c4-10 18-12 18-5s-12 6-18 5z"/>${ground}`,
+    ${dot('m', 60, 46, -26, -22, 1)}${dot('y', 60, 46, 4, -34, 0)}${dot('l', 60, 46, 28, -18, 2)}
+    <g class="a-drop" style="--i:2"><g class="x-lid"><rect class="m" x="30" y="40" width="60" height="10"/><rect class="y" x="56" y="40" width="8" height="10"/>
+    <path class="y a-pop" style="--i:5" d="M60 40c-4-10-18-12-18-5s12 6 18 5zM60 40c4-10 18-12 18-5s-12 6-18 5z"/></g></g>${ground}`,
 };
+// The words of the headline come up one at a time.
+const say = ['Here’s', 'what', 'you', 'need', 'to', 'know'];
 // Days to go. The page counts again in the browser, so this is only the start value.
 const daysToGo = Math.max(0, Math.ceil((Date.parse(wedding.dateISO) - Date.now()) / 86400000));
 const near = travel.thingsToDo.join(', ');
@@ -56,8 +72,15 @@ const near = travel.thingsToDo.join(', ');
 
 <div class="wide compact">
   <header class="intro-head">
+    <div class="intro-words">
     <p class="eyebrow">The details</p>
-    <h1 class="say">Here’s what you <em>need</em> to know<span class="stop">.</span></h1>
+    <h1 class="say" aria-label="Here’s what you need to know.">
+      {say.map((w, i) => (
+        <Fragment><span class="w" aria-hidden="true"><span style={`--i:${i}`}>{w === 'need' ? <em>{w}</em> : w}{i === say.length - 1 && <span class="stop">.</span>}</span></span>{' '}</Fragment>
+      ))}
+    </h1>
+    </div>
+    <Photo media={detailsPhoto} eager ratio="4 / 5" class="intro-photo reveal" sizes="(min-width: 760px) 320px, 92vw" />
     <dl class="specs">
       <div style="--i:0"><dt class="label">Date</dt><dd><span class="big">{rest.join(', ').replace(/, \d{4}$/, '')}</span><span class="muted">{weekday} · {wedding.date.slice(-4)}</span></dd></div>
       <div style="--i:1"><dt class="label">Place</dt><dd><span class="big">{wedding.venue.name}</span><span class="muted">{wedding.city}</span></dd></div>
@@ -146,25 +169,48 @@ const near = travel.thingsToDo.join(', ');
   [id] { scroll-margin-top: 80px; }
 
   /* ---------- Top ---------- */
-  .intro-head { padding: clamp(8px, 2vw, 24px) 0 0; }
+  /* A spring: the part goes a small distance past its place, then comes back.
+     Browsers that do not know linear() get a curve that is almost the same. */
+  .compact { --spring: cubic-bezier(0.34, 1.5, 0.64, 1); }
+  @supports (transition-timing-function: linear(0, 1)) {
+    .compact { --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1); }
+  }
+  .intro-head { padding: clamp(8px, 2vw, 24px) 0 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+  .intro-head :global(.intro-photo) { margin: 0 0 clamp(22px, 3vw, 36px); }
+  .intro-head :global(.intro-photo img) { object-position: 50% 24%; }
+  /* A wide screen: the photo is at the right of the words and the four facts. */
+  @media (min-width: 761px) {
+    .intro-head { grid-template-columns: minmax(0, 1fr) clamp(210px, 23vw, 300px); column-gap: clamp(28px, 4vw, 56px); align-items: end; }
+    .intro-head :global(.intro-photo) { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
+    .intro-words, .specs { grid-column: 1; }
+  }
+  /* A phone: the words, a wide cut of the photo, then the four facts. */
+  @media (max-width: 760px) {
+    .intro-head :global(.intro-photo .frame) { aspect-ratio: 5 / 4 !important; }
+  }
   .intro-head .eyebrow { color: var(--accent); margin: 0 0 12px; animation: fact-in 0.6s var(--glide) both; }
   .say { font-size: clamp(2.900rem, 8vw, 6rem); line-height: 1; letter-spacing: -0.02em; margin: 0 0 clamp(22px, 3vw, 36px); max-width: 13ch; text-wrap: balance; }
-  .say { animation: fact-in 0.7s var(--glide) 0.05s both; }
-  .say em { font-style: italic; color: var(--accent); }
-  .say .stop { color: var(--gold); }
+  /* The words come up one at a time. There is no window around a word, so no letter can be cut in any font. */
+  .say .w { display: inline-block; }
+  .say .w > span { display: inline-block; transform-origin: left bottom; animation: word-up 0.8s var(--glide) both; animation-delay: calc(0.1s + var(--i) * 0.07s); }
+  .say em { font-style: italic; color: var(--accent); padding-right: 0.04em; }
+  .say .stop { display: inline-block; color: var(--gold); transform-origin: center 85%; animation: stop-in 0.9s var(--spring) 0.95s both; }
+  @keyframes word-up { from { opacity: 0; transform: translateY(0.45em) rotate(4deg); } }
+  @keyframes stop-in { from { transform: translateY(-0.9em) scale(0.4); opacity: 0; } 30% { opacity: 1; } }
   @keyframes fact-in { from { opacity: 0; transform: translateY(10px); } }
   @keyframes rule-in { from { transform: scaleX(0); } }
 
   /* The four facts that a guest needs first. */
   .specs { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
-  .specs::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--text); transform-origin: left; animation: rule-in 0.8s var(--machined) 0.2s both; }
-  .specs > div { padding: 14px 16px 0 0; animation: fact-in 0.7s var(--glide) both; animation-delay: calc(0.25s + var(--i) * 0.06s); }
+  .specs::before { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--text); transform-origin: left; animation: rule-in 0.9s var(--machined) 0.45s both; }
+  .specs > div { padding: 14px 16px 0 0; animation: fact-in 0.7s var(--glide) both; animation-delay: calc(0.6s + var(--i) * 0.08s); }
   .specs > div + div { border-left: 1px solid var(--line); padding-left: 16px; }
   .specs dt { margin: 0 0 6px; }
   .specs dd { margin: 0; line-height: 1.4; font-size: 0.95rem; }
   .specs .big { display: block; font-family: var(--display); font-size: clamp(1.450rem, 2.4vw, 2rem); line-height: 1.1; margin: 0 0 4px; }
   .togo .big { color: var(--accent); white-space: nowrap; }
   .togo[hidden] { display: none; }
+  /* The number counts up to the days that remain. It is plain text, so nothing can be cut. */
   .count { font-variant-numeric: tabular-nums lining-nums; }
   @media (max-width: 760px) {
     .specs { grid-template-columns: 1fr 1fr; row-gap: 14px; }
@@ -172,7 +218,7 @@ const near = travel.thingsToDo.join(', ');
     .specs > div + div:nth-child(n + 3) { border-top: 1px solid var(--line); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .intro-head .eyebrow, .say, .specs::before, .specs > div { animation: none; }
+    .intro-head .eyebrow, .say .w > span, .say .stop, .specs::before, .specs > div { animation: none; }
   }
 
   /* ---------- Questions: short, in columns ---------- */
@@ -187,7 +233,7 @@ const near = travel.thingsToDo.join(', ');
   /* A moss line goes across the top of the tile that the pointer is on. */
   .tile { position: relative; }
   .tile::after { content: ''; position: absolute; inset: -1px 0 auto; height: 2px; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.5s var(--glide); }
-  .tile:is(:hover, :focus-within)::after { transform: none; }
+  @media (hover: hover) { .tile:hover::after { transform: none; } }
   .tile.two { grid-column: span 2; }
   .tile.full { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
   .tile.full .qa { grid-column: 2 / -1; align-content: start; }
@@ -244,6 +290,38 @@ const near = travel.thingsToDo.join(', ');
   .pic :global(.a-pop), .pic :global(.a-spin) { transition-timing-function: var(--ease), cubic-bezier(0.34, 1.5, 0.64, 1); }
   .pic :global(.a-spin) { transform: rotate(24deg); transition-duration: 0.45s, 1.100s; }
   :global(.js) .tile:not(.in) .pic :global(.a-spin) { transform: rotate(-110deg); }
+  /* Small motions that do not stop while the tile is in view. */
+  .pic :global([class*='k-']), .pic :global([class*='x-']) { transform-box: fill-box; transform-origin: center; }
+  .pic :global(.k-wave) { transform-origin: left center; }
+  .pic :global(.k-swing) { transform-origin: center; }
+  .pic :global(.x-rock) { transform-origin: 30% 60%; }
+  .pic :global([class*='x-']) { transition: transform 0.8s var(--spring), opacity 0.3s var(--ease); transition-delay: calc(var(--i, 0) * 0.05s); }
+  .pic :global(.x-dot), .pic :global(.x-star) { transform: scale(0); opacity: 0; }
+  @keyframes k-pulse { to { transform: scale(1.12); } }
+  @keyframes k-bob { to { transform: translate(1.5px, -2.5px); } }
+  @keyframes k-glow { 0%, 100% { opacity: 1; } 45% { opacity: 0.55; } 60% { opacity: 0.9; } }
+  @keyframes k-wave { to { transform: scaleX(0.8) skewY(-7deg); } }
+  @keyframes k-swing { from { transform: rotate(-3deg); } to { transform: rotate(4deg); } }
+  @media (prefers-reduced-motion: no-preference) {
+    .tile:global(.in.live) .pic :global(.k-pulse) { animation: k-pulse 2.400s ease-in-out 1s infinite alternate; }
+    .tile:global(.in.live) .pic :global(.k-bob) { animation: k-bob 1.800s ease-in-out 1s infinite alternate; }
+    .tile:global(.in.live) .pic :global(.k-glow) { animation: k-glow 3.600s ease-in-out 1.500s infinite; }
+    .tile:global(.in.live) .pic :global(.k-wave) { animation: k-wave 0.9s ease-in-out 1.200s infinite alternate; }
+    .tile:global(.in.live) .pic :global(.k-swing) { animation: k-swing 2.200s ease-in-out 1.600s infinite alternate; }
+
+    /* Play: the script sets "play" when the mouse is on the tile, and one time when the picture comes into view. */
+    .tile:global(.in.play) .pic :global([class*='a-']) { transition-delay: 0s; }
+    .tile:global(.in.play) .pic :global(.a-fold) { transform: scaleY(-0.62); }
+    .tile:global(.in.play) .pic :global(.a-pop:not(.x-keep)) { transition-timing-function: var(--ease), var(--spring); }
+    #reply:global(.in.play) .pic :global(.a-pop) { transform: scale(0); }
+    .tile:global(.in.play) .pic :global(.x-heart) { transform: translateY(-44px); }
+    .tile:global(.in.play) .pic :global(.a-fly) { transform: translate(44px, -14px); }
+    .tile:global(.in.play) .pic :global(.x-rock) { transform: rotate(-22deg); }
+    .tile:global(.in.play) .pic :global(.x-star) { transform: none; opacity: 1; }
+    .tile:global(.in.play) .pic :global(.x-dot) { transform: translate(var(--x), var(--y)); opacity: 1; }
+    .tile:global(.in.play) .pic :global(.x-lid) { transform: translateY(-9px) rotate(-7deg); }
+    .tile:global(.in.play) .pic :global(.a-spin) { transform: rotate(384deg); transition-duration: 0.45s, 1.400s; transition-timing-function: var(--ease), var(--spring); }
+  }
   @media (prefers-reduced-motion: reduce) {
     :global(.js) .tile .pic :global([class*='a-']) { opacity: 1 !important; transition: none; }
     :global(.js) .tile .pic :global([class*='a-']:not(.a-spin)) { transform: none !important; }
@@ -268,14 +346,60 @@ const near = travel.thingsToDo.join(', ');
 </style>
 
 <script>
-  // The number of days to go, counted in the browser.
+  // 1. The number of days to go: counted now, then it counts up the last days into place.
   const togo = document.querySelector<HTMLElement>('.togo');
-  if (togo) {
+  const count = togo?.querySelector<HTMLElement>('[data-count]');
+  if (togo && count) {
     const days = Math.ceil((Date.parse(togo.dataset.date || '') - Date.now()) / 86400000);
     if (!(days > 0)) togo.hidden = true;
     else {
-      togo.querySelector('[data-count]')!.textContent = String(days);
       togo.querySelector('.unit')!.textContent = days === 1 ? 'day' : 'days';
+      count.textContent = String(days);
+      const from = Math.max(0, days - 30);
+      if (from < days && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const START = 900; // After the four facts come in.
+        const TIME = 1300;
+        let t0 = 0;
+        count.textContent = String(from);
+        const step = (t: number) => {
+          t0 ||= t;
+          const k = Math.min(1, Math.max(0, (t - t0 - START) / TIME));
+          count.textContent = String(Math.round(from + (days - from) * (1 - (1 - k) ** 3)));
+          if (k < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }
     }
   }
+
+  // 2. The pictures. "live" = in view (the small motions run only then).
+  //    "play" = one time, a short moment after the full picture is in view.
+  if ('IntersectionObserver' in window) {
+    const played = new WeakSet<Element>();
+    const watch = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const tile = e.target.closest('.tile');
+          if (!tile) continue;
+          tile.classList.toggle('live', e.isIntersecting);
+          if (e.intersectionRatio >= 0.95 && !played.has(tile)) {
+            played.add(tile);
+            setTimeout(() => tile.classList.add('play'), 1100);
+            setTimeout(() => { if (!tile.matches('.over')) tile.classList.remove('play'); }, 2900);
+          }
+        }
+      },
+      { threshold: [0, 0.95] },
+    );
+    document.querySelectorAll('.board .pic').forEach((el) => watch.observe(el));
+  }
+  // The mouse on a tile plays its picture. Not for a finger: a tap would leave the picture in its play state.
+  document.querySelectorAll<HTMLElement>('.board .tile').forEach((tile) => {
+    tile.addEventListener('pointerenter', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      tile.classList.add('over', 'play');
+    });
+    tile.addEventListener('pointerleave', () => tile.classList.remove('over', 'play'));
+  });
 </script>
+

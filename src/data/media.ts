@@ -100,6 +100,13 @@ export const byNumber = (n: number) => library[n - 1];
 
 export const hero: Media = { ...byNumber(12), note: 'July 2025' };
 
+// The photo at the top of the Details page.
+import detailsImage from '../assets/details-couple.jpg';
+export const detailsPhoto: Media = {
+  image: detailsImage,
+  alt: 'Dominick and Sarah, dressed up, in yellow autumn leaves under the trees.',
+};
+
 // The save-the-date card (a photo with the words on it). It shows on the address page.
 import saveTheDateImage from '../assets/save-the-date.jpg';
 export const saveTheDate: Media = {
