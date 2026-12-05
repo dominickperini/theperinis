@@ -1,0 +1,257 @@
+---
+// Pattern lab: flower and leaf patterns next to the houndstooth, to pick one.
+// It is not in the menu and search engines do not index it.
+// The site pages keep the houndstooth until Dominick picks a version.
+import Layout from '../../layouts/Layout.astro';
+
+const MOSS = '#55653f';
+const GOLD = '#b58a3c';
+const n = (v: number) => Math.round(v * 100) / 100;
+const svg = (w: number, h: number, body: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${n(w)} ${n(h)}' width='${n(w)}' height='${n(h)}'>${body}</svg>`)}")`;
+
+// ---- Shapes ----
+/** A leaf (almond shape) that starts at x, y. rot 0 points up, 90 points right. */
+const leaf = (x: number, y: number, rot: number, len: number, wid: number, attrs = `fill='${MOSS}'`) =>
+  `<path transform='translate(${n(x)} ${n(y)}) rotate(${n(rot)})' d='M0 0C${n(-wid / 2)} ${n(-len * 0.3)} ${n(-wid / 2)} ${n(-len * 0.72)} 0 ${n(-len)}C${n(wid / 2)} ${n(-len * 0.72)} ${n(wid / 2)} ${n(-len * 0.3)} 0 0Z' ${attrs}/>`;
+const line = `fill='none' stroke='${MOSS}' stroke-width='1' stroke-linecap='round'`;
+const soft = `fill='${MOSS}' fill-opacity='.2' stroke='${MOSS}' stroke-width='0.9' stroke-linejoin='round'`;
+/** A small flower with five round petals and an open centre. */
+const flower = (x: number, y: number, r: number, color = MOSS, rot = 0) =>
+  Array.from({ length: 5 }, (_, i) => {
+    const a = ((rot + i * 72 - 90) * Math.PI) / 180;
+    return `<circle cx='${n(x + Math.cos(a) * r * 0.6)}' cy='${n(y + Math.sin(a) * r * 0.6)}' r='${n(r * 0.37)}' fill='${color}'/>`;
+  }).join('');
+/** An aspen leaf: round, with a point and a thin stem. */
+const aspen = (x: number, y: number, rot: number, s: number, color = MOSS) =>
+  `<g transform='translate(${n(x)} ${n(y)}) rotate(${rot})'><path d='M0 ${n(-0.55 * s)}C${n(0.5 * s)} ${n(-0.55 * s)} ${n(0.64 * s)} ${n(-0.1 * s)} ${n(0.5 * s)} ${n(0.15 * s)}C${n(0.36 * s)} ${n(0.42 * s)} ${n(0.12 * s)} ${n(0.5 * s)} 0 ${n(0.78 * s)}C${n(-0.12 * s)} ${n(0.5 * s)} ${n(-0.36 * s)} ${n(0.42 * s)} ${n(-0.5 * s)} ${n(0.15 * s)}C${n(-0.64 * s)} ${n(-0.1 * s)} ${n(-0.5 * s)} ${n(-0.55 * s)} 0 ${n(-0.55 * s)}Z' fill='${color}'/><path d='M0 ${n(-0.5 * s)}Q${n(0.04 * s)} ${n(-0.8 * s)} ${n(0.16 * s)} ${n(-1.02 * s)}' fill='none' stroke='${color}' stroke-width='0.9' stroke-linecap='round'/></g>`;
+
+// ---- Patterns along a strip. c is the size across the strip. The result is { w, h, body } for a horizontal strip. ----
+type Tile = { w: number; h: number; body: string };
+
+/** A stem that goes up and down, with a leaf at each turn. */
+function vine(c: number): Tile {
+  const p = 1.7 * c;
+  const m = c / 2;
+  const a = c * 0.2;
+  const L = c * 0.32;
+  const W = c * 0.17;
+  const full = `fill='${MOSS}'`;
+  const stem = `<path d='M0 ${n(m)}C${n(p * 0.25)} ${n(m - a)} ${n(p * 0.25)} ${n(m - a)} ${n(p / 2)} ${n(m)}S${n(p * 0.75)} ${n(m + a)} ${n(p)} ${n(m)}' fill='none' stroke='${MOSS}' stroke-width='1.2' stroke-linecap='round'/>`;
+  const top = m - a * 0.75;
+  const bottom = m + a * 0.75;
+  const leaves =
+    leaf(p * 0.22, top, 28, L, W, full) +
+    leaf(p * 0.72, bottom, 152, L, W, full) +
+    leaf(p * 0.47, m - a * 0.1, 128, L * 0.8, W * 0.85, full) +
+    leaf(p * 0.97, m + a * 0.1, 52, L * 0.8, W * 0.85, full) +
+    leaf(-p * 0.03, m + a * 0.1, 52, L * 0.8, W * 0.85, full);
+  return { w: p, h: c, body: stem + leaves };
+}
+
+/** A straight stem with pairs of leaves, as on a laurel branch. */
+function laurel(c: number): Tile {
+  const p = c * 0.44;
+  const m = c / 2;
+  const L = c * 0.42;
+  const W = c * 0.16;
+  const body =
+    `<path d='M0 ${n(m)}H${n(p)}' ${line}/>` +
+    [-p, 0].map((x) => leaf(x + p * 0.15, m, 52, L, W) + leaf(x + p * 0.15, m, 128, L, W)).join('');
+  return { w: p, h: c, body };
+}
+
+/** Wildflowers that grow from the bottom line of the strip. */
+function meadow(c: number): Tile {
+  const p = 2.5 * c;
+  const stem = (x: number, h: number, bend: number) => `<path d='M${n(x)} ${n(c)}Q${n(x + bend)} ${n(c - h / 2)} ${n(x)} ${n(c - h)}' ${line}/>`;
+  const dot = (x: number, y: number, r: number) => `<circle cx='${n(x)}' cy='${n(y)}' r='${n(r)}' fill='${MOSS}'/>`;
+  let body = '';
+  // A flower with five petals.
+  body += stem(p * 0.07, c * 0.6, c * 0.05) + flower(p * 0.07, c * 0.36, c * 0.15) + leaf(p * 0.075, c * 0.8, 55, c * 0.2, c * 0.1, soft);
+  // A bud.
+  body += stem(p * 0.2, c * 0.34, -c * 0.04) + leaf(p * 0.2, c * 0.68, 0, c * 0.22, c * 0.12);
+  // A tall stem with three small heads.
+  const ux = p * 0.36;
+  body += stem(ux, c * 0.66, c * 0.06);
+  for (const [dx, dy] of [[-0.14, -0.14], [0, -0.22], [0.14, -0.14]]) body += `<path d='M${n(ux)} ${n(c * 0.34)}L${n(ux + dx * c)} ${n(c * 0.34 + dy * c)}' ${line}/>` + dot(ux + dx * c, c * 0.34 + dy * c, c * 0.045);
+  body += leaf(ux + c * 0.012, c * 0.74, -50, c * 0.2, c * 0.1, soft);
+  // Grass.
+  const gx = p * 0.52;
+  body += `<path d='M${n(gx)} ${n(c)}Q${n(gx - c * 0.02)} ${n(c * 0.75)} ${n(gx - c * 0.12)} ${n(c * 0.6)}M${n(gx)} ${n(c)}Q${n(gx + c * 0.01)} ${n(c * 0.7)} ${n(gx + c * 0.03)} ${n(c * 0.5)}M${n(gx)} ${n(c)}Q${n(gx + c * 0.05)} ${n(c * 0.8)} ${n(gx + c * 0.16)} ${n(c * 0.68)}' ${line}/>`;
+  // A bell flower.
+  const bx = p * 0.68;
+  body += stem(bx, c * 0.5, -c * 0.05) + `<path d='M${n(bx - c * 0.1)} ${n(c * 0.34)}Q${n(bx - c * 0.1)} ${n(c * 0.5)} ${n(bx)} ${n(c * 0.5)}Q${n(bx + c * 0.1)} ${n(c * 0.5)} ${n(bx + c * 0.1)} ${n(c * 0.34)}L${n(bx + c * 0.05)} ${n(c * 0.4)}L${n(bx)} ${n(c * 0.33)}L${n(bx - c * 0.05)} ${n(c * 0.4)}Z' fill='${MOSS}'/>` + leaf(bx - c * 0.01, c * 0.82, -55, c * 0.2, c * 0.1, soft);
+  // A small flower.
+  body += stem(p * 0.86, c * 0.4, c * 0.04) + flower(p * 0.86, c * 0.57, c * 0.11, MOSS, 36) + leaf(p * 0.865, c * 0.86, 60, c * 0.16, c * 0.08, soft);
+  return { w: p, h: c, body };
+}
+
+/** Wildflowers for the edge of a card: two flowers, one above the other. Each one grows up. */
+function meadowColumn(c: number): Tile {
+  const h = 2.7 * c;
+  const dot = (x: number, y: number, r: number) => `<circle cx='${n(x)}' cy='${n(y)}' r='${n(r)}' fill='${MOSS}'/>`;
+  const ax = c * 0.36;
+  let body = `<path d='M${n(ax)} ${n(c * 1.25)}Q${n(ax + c * 0.08)} ${n(c * 0.8)} ${n(ax)} ${n(c * 0.4)}' ${line}/>` + flower(ax, c * 0.3, c * 0.22) + leaf(ax + c * 0.03, c * 0.95, 55, c * 0.3, c * 0.15);
+  const bx = c * 0.62;
+  body += `<path d='M${n(bx)} ${n(c * 2.6)}Q${n(bx - c * 0.08)} ${n(c * 2.2)} ${n(bx)} ${n(c * 1.8)}' ${line}/>`;
+  for (const [dx, dy] of [[-0.2, -0.2], [0, -0.32], [0.2, -0.2]]) body += `<path d='M${n(bx)} ${n(c * 1.8)}L${n(bx + dx * c)} ${n(c * 1.8 + dy * c)}' ${line}/>` + dot(bx + dx * c, c * 1.8 + dy * c, c * 0.07);
+  body += leaf(bx - c * 0.03, c * 2.3, -55, c * 0.3, c * 0.15);
+  return { w: c, h, body };
+}
+
+/** The same tile, turned for the edge of a card (the strip goes down). */
+const turn = (t: Tile): Tile => ({ w: t.h, h: t.w, body: `<g transform='matrix(0 1 -1 0 ${n(t.h)} 0)'>${t.body}</g>` });
+
+// ---- Patterns that repeat in two directions ----
+const ditsyLeaf: Tile = (() => {
+  const sprig = (x: number, y: number, rot: number) =>
+    `<g transform='translate(${x} ${y}) rotate(${rot})'><path d='M0 4V0' ${line}/>${leaf(0, 0.6, -38, 6.4, 3.2)}${leaf(0, 0.6, 38, 6.4, 3.2)}</g>`;
+  return { w: 22, h: 22, body: sprig(6, 8, -18) + sprig(17, 19, 22) };
+})();
+const smallFlowers: Tile = {
+  w: 26,
+  h: 26,
+  body:
+    flower(7, 7, 5.4) + flower(20, 20, 5.4, MOSS, 36) +
+    leaf(17.5, 8.5, 45, 5.5, 2.8) + leaf(8.5, 17.5, -135, 5.5, 2.8) +
+    `<circle cx='13.5' cy='13.5' r='0.9' fill='${MOSS}'/><circle cx='0.5' cy='13.5' r='0.9' fill='${MOSS}'/><circle cx='13.5' cy='0.5' r='0.9' fill='${MOSS}'/>`,
+};
+const aspenLeaves: Tile = {
+  w: 78,
+  h: 30,
+  body:
+    aspen(8, 10, 20, 7) + aspen(21, 22, 205, 7) + aspen(34, 9, 160, 7) + aspen(47, 21, -25, 7, GOLD) + aspen(60, 9, 35, 7) + aspen(72, 22, 190, 7),
+};
+const houndstooth: Tile = { w: 12, h: 12, body: `<path transform='scale(1.5)' fill='${MOSS}' d='M0 0H4V4H0ZM6 0H8L4 4V2ZM8 2V4H6ZM4 4V6L2 8H0ZM0 4H2L0 6Z'/>` };
+const houndstoothEdge: Tile = { w: 8, h: 8, body: `<path fill='${MOSS}' d='M0 0H4V4H0ZM6 0H8L4 4V2ZM8 2V4H6ZM4 4V6L2 8H0ZM0 4H2L0 6Z'/>` };
+
+// The flower and leaf patterns need more room than the houndstooth: the band shows 34px of pattern
+// and the edge of a card shows 21px (the houndstooth: 26px and 13px, as on the site now).
+const BAND = 34;
+const EDGE = 21;
+type Version = { key: string; name: string; note: string; band: Tile; edge: Tile; along: boolean; now?: boolean };
+const versions: Version[] = [
+  { key: 'A', name: 'Houndstooth', note: 'What the site uses now: the fine Pepita pattern between stitched seams.', band: houndstooth, edge: houndstoothEdge, along: false, now: true },
+  { key: 'B', name: 'Vine', note: 'One stem that goes up and down, with a leaf at each turn. It is related to the small sprig above the page titles.', band: vine(BAND), edge: turn(vine(EDGE)), along: true },
+  { key: 'C', name: 'Laurel', note: 'A straight branch with pairs of leaves. Formal and calm. It has the most weight, near that of the houndstooth.', band: laurel(BAND), edge: turn(laurel(EDGE)), along: true },
+  { key: 'D', name: 'Meadow', note: 'Small wildflowers that grow from the seam, as in a mountain meadow.', band: meadow(BAND), edge: meadowColumn(EDGE), along: true },
+  { key: 'E', name: 'Leaf print', note: 'Small pairs of leaves, spread like a fabric print.', band: ditsyLeaf, edge: ditsyLeaf, along: false },
+  { key: 'F', name: 'Small flowers', note: 'Small flowers with five petals and small leaves, spread like a fabric print. The most "wedding" of the six.', band: smallFlowers, edge: smallFlowers, along: false },
+  { key: 'G', name: 'Aspen leaves', note: 'Round aspen leaves for Colorado, with one leaf in gold from time to time.', band: aspenLeaves, edge: aspenLeaves, along: false },
+];
+const css = (v: Version) => {
+  const zoom = 3;
+  return [
+    `--band:${svg(v.band.w, v.band.h, v.band.body)}`,
+    `--band-size:${n(v.band.w)}px ${n(v.band.h)}px`,
+    `--band-zoom:${n(v.band.w * zoom)}px ${n(v.band.h * zoom)}px`,
+    `--band-repeat:${v.along ? 'repeat-x' : 'repeat'}`,
+    `--zoom-h:${v.along ? n(v.band.h * zoom) : 96}px`,
+    `--edge:${svg(v.edge.w, v.edge.h, v.edge.body)}`,
+    `--edge-size:${n(v.edge.w)}px ${n(v.edge.h)}px`,
+    `--edge-repeat:${v.along ? 'repeat-y' : 'repeat'}`,
+    `--show:${v.now ? 26 : BAND}px`,
+    `--edge-show:${v.now ? 13 : EDGE}px`,
+  ].join(';');
+};
+---
+
+<Layout title="Pattern lab" noindex>
+  <header class="page-title container">
+    <p class="eyebrow">Pattern lab</p>
+    <h1>Flowers and leaves</h1>
+    <p>Six flower and leaf patterns next to the houndstooth. Each one shows large, then on the edge of a card and on the band at the bottom of each page. Tell us the letter that you like.</p>
+  </header>
+
+  <div class="wide lab">
+    {versions.map((v) => (
+      <section class:list={['version', { now: v.now }]} style={css(v)} aria-labelledby={`v-${v.key}`}>
+        <div class="head">
+          <p class="label">{v.now ? 'On the site now' : 'New'}</p>
+          <h2 id={`v-${v.key}`}><span class="key">{v.key}</span> {v.name}</h2>
+          <p class="muted note">{v.note}</p>
+        </div>
+        <div class="zoom" role="img" aria-label={`${v.name} pattern, large`}></div>
+        <div class="demo">
+          <div class="demo-card">
+            <p class="party">Invitation for <strong>Alex and Sam Rivera</strong></p>
+            <p class="muted small">We saved 2 seats for you.</p>
+            <span class="fake-button">Send RSVP</span>
+          </div>
+          <div class="demo-band" aria-hidden="true"></div>
+          <p class="foot label">Dominick &amp; Sarah · September 5, 2027</p>
+        </div>
+      </section>
+    ))}
+  </div>
+</Layout>
+
+<style>
+  .lab { display: grid; gap: 28px; }
+  @media (min-width: 900px) { .lab { grid-template-columns: 1fr 1fr; gap: 36px 40px; } .version.now { grid-column: 1 / -1; } }
+  .version { display: grid; gap: 16px; align-content: start; border-top: 1px solid var(--text); padding-top: 18px; }
+  @media (min-width: 900px) { .version.now { grid-template-columns: 1fr 1fr; column-gap: 40px; } .version.now .head { grid-column: 1 / -1; } }
+  .head .label { margin: 0 0 6px; }
+  .head h2 { font-size: clamp(1.7rem, 3.4vw, 2.2rem); margin: 0 0 6px; }
+  .key { color: var(--accent); font-style: italic; margin-right: 6px; }
+  .note { margin: 0; max-width: 52ch; }
+
+  /* The pattern, three times as large. */
+  .zoom {
+    height: var(--zoom-h);
+    border: 1px solid var(--line);
+    background: var(--band) 50% 50% / var(--band-zoom) var(--band-repeat), var(--surface);
+  }
+
+  /* The pattern in the two places of the site: the edge of a card, and the band at the bottom of a page. */
+  .demo { background: var(--bg); border: 1px solid var(--line); padding: 20px 20px 14px; display: grid; gap: 18px; }
+  .demo-card {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    padding: 20px 20px 20px calc(20px + var(--edge-show) + 5px);
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+  }
+  .demo-card::before {
+    content: '';
+    position: absolute;
+    top: -1px;
+    bottom: -1px;
+    left: -1px;
+    width: calc(var(--edge-show) + 5px);
+    --seam: repeating-linear-gradient(180deg, var(--muted) 0 5px, transparent 5px 9px);
+    background:
+      var(--seam) 100% 0 / 1px 100% no-repeat,
+      linear-gradient(var(--surface), var(--surface)) calc(100% - 1px) 0 / 4px 100% no-repeat,
+      var(--edge) 0 0 / var(--edge-size) var(--edge-repeat);
+    opacity: 0.85;
+  }
+  .demo-card p { margin: 0; }
+  .party { font-size: 1.05rem; }
+  .small { font-size: 0.9rem; }
+  .fake-button {
+    margin-top: 8px;
+    background: var(--accent-dark);
+    color: var(--bg);
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    padding: 12px 20px;
+  }
+  .demo-band {
+    --seam: repeating-linear-gradient(90deg, var(--muted) 0 5px, transparent 5px 9px);
+    height: calc(var(--show) + 14px);
+    margin: 0 -20px;
+    background:
+      var(--seam) 0 0 / 100% 1px no-repeat,
+      var(--seam) 0 100% / 100% 1px no-repeat,
+      linear-gradient(var(--bg), var(--bg)) 0 1px / 100% 6px no-repeat,
+      linear-gradient(var(--bg), var(--bg)) 0 calc(100% - 1px) / 100% 6px no-repeat,
+      var(--band) 0 7px / var(--band-size) var(--band-repeat);
+    opacity: 0.85;
+  }
+  .foot { margin: 0; text-align: center; }
+</style>
