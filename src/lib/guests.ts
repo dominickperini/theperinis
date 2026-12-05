@@ -102,6 +102,31 @@ export async function findParties(lastName: string, { anyStatus = false } = {}):
     .slice(0, 20);
 }
 
+/**
+ * The name search of the address page, while the guest types. The search is on
+ * the server, so the browser never gets the full guest list.
+ * - 2 letters: only a full word of a name (for a last name such as "Li").
+ * - 3 letters or more: also names that have a word that starts with the text.
+ * Full-word matches come first (20 at most). Start-of-word matches fill the list to 8.
+ */
+export async function searchParties(text: string): Promise<{ matches: Party[]; more: boolean }> {
+  const q = normalizeName(text);
+  if (q.length < 2) return { matches: [], more: false };
+  const byName = (a: Party, b: Party) => a.name.localeCompare(b.name);
+  const full: Party[] = [];
+  const start: Party[] = [];
+  for (const p of await listParties()) {
+    const name = ` ${normalizeName(p.name)} `;
+    if (name.includes(` ${q} `)) full.push(p);
+    else if (q.length >= 3 && name.includes(` ${q}`)) start.push(p);
+  }
+  const room = Math.max(0, 8 - Math.min(full.length, 20));
+  return {
+    matches: [...full.sort(byName).slice(0, 20), ...start.sort(byName).slice(0, room)],
+    more: full.length > 20 || start.length > room,
+  };
+}
+
 export async function saveParty(party: Party): Promise<void> {
   await setItem(PARTIES, party.code, party);
 }
