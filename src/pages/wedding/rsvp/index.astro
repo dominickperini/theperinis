@@ -1,7 +1,8 @@
 ---
 import Layout from '../../../layouts/Layout.astro';
 import { wedding } from '../../../data/wedding';
-import { findParties, getParty, normalizeCode, type Party } from '../../../lib/guests';
+import { getParty, normalizeCode, rsvpOpen, rsvpShown, searchParties, type Party } from '../../../lib/guests';
+import { getAddress } from '../../../lib/addresses';
 
 export const prerender = false;
 
@@ -9,23 +10,34 @@ const code = normalizeCode(Astro.url.searchParams.get('code') ?? '');
 const last = (Astro.url.searchParams.get('last') ?? '').trim().slice(0, 60);
 const errorCode = Astro.url.searchParams.get('error');
 
-// Step 1: the guest types a last name. Step 2: the guest selects a party.
-// Step 3: the RSVP form for that party (the party code is in the link).
+// Step 1: the guest types a last name, and the names show below the box while the guest types.
+// Step 2: the guest selects a name. Then one of two parts shows:
+//   - the RSVP form, if the printed invitation for that name is sent,
+//   - "not open yet", if the name is on the A list but its invitation is not sent.
+// With the script, no step loads the page again. With no script, each step is a page load.
 let party: Party | null = null;
+let hasAddress = false;
 let matches: Party[] = [];
+let more = false;
 let lookupFailed = false;
 try {
   if (code) {
     party = await getParty(code);
-    if (party?.status === 'not_invited') party = null;
+    if (party && !rsvpShown(party)) party = null;
+    // Only yes or no: we do not show a saved address.
+    if (party && !rsvpOpen(party)) hasAddress = !!(await getAddress(party.code));
   } else if (last) {
-    matches = await findParties(last);
+    ({ matches, more } = await searchParties(last, rsvpShown));
   }
 } catch (err) {
   console.error('Could not read the guest list', err);
   lookupFailed = true;
 }
 const searched = !code && !!last && !lookupFailed;
+const open = !!party && rsvpOpen(party);
+const soon = !!party && !open;
+const seatsText = (n: number) => `We saved ${n} ${n === 1 ? 'seat' : 'seats'} for you.`;
+const contact = wedding.contactEmail && !wedding.contactEmail.startsWith('[') ? wedding.contactEmail : '';
 
 const messages: Record<string, string> = {
   name: 'Please type your name.',
@@ -42,64 +54,83 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 ---
 
 <Layout title="RSVP">
-  <div class="container">
+  <div class="container" data-rsvp data-contact={contact}>
     <div class="page-title">
       <p class="eyebrow">RSVP</p>
       <h1>Will you join us?</h1>
       <p>Please reply by {wedding.rsvpDeadline}.</p>
     </div>
 
-    {error && <p class="error card" role="alert">{error}</p>}
+    {error && <p class="error card" role="alert" data-error>{error}</p>}
 
-    {
-      !party && (
-        <form class="card" method="get" action="/wedding/rsvp" role="search">
-          <label>
-            Your last name
-            <input name="last" required minlength="2" maxlength="60" value={last} autocomplete="family-name" />
-            <small class="muted">Type the last name that is on your invitation.</small>
-          </label>
-          <button class="button" type="submit">Find my invitation</button>
-        </form>
-      )
-    }
+    <!-- Step 1: find the name. The names show below the box while the guest types.
+         The browser must not show its own list of suggestions on this box. -->
+    <form class="card find" method="get" action="/wedding/rsvp" role="search" data-find hidden={!!party}>
+      <label>
+        Your last name
+        <input
+          name="last" required minlength="2" maxlength="60" value={last}
+          autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="search"
+          aria-autocomplete="list" data-1p-ignore data-lpignore="true" data-form-type="other" data-last
+        />
+        <small class="muted">Type the last name that is on your invitation.</small>
+      </label>
+      <div class="results" data-results aria-live="polite">
+        {searched && matches.length > 0 && (
+          <>
+            <p class="party">Select your name.</p>
+            <ul>
+              {matches.map((p) => (
+                <li>
+                  <a class="pick" href={`/wedding/rsvp?code=${p.code}`} data-code={p.code}>
+                    <strong>{p.name}</strong>
+                    <span class="note muted">{rsvpOpen(p) ? `${p.seats} ${p.seats === 1 ? 'seat' : 'seats'}` : 'Not open yet'}</span>
+                    <span class="go" aria-hidden="true">→</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <p class="muted small">
+              {more && <>There are more names. Type more letters. </>}
+              Your name is not here? Search for a different last name in your household.
+            </p>
+          </>
+        )}
+        {searched && matches.length === 0 && (
+          <>
+            <p class="none" role="status">
+              We do not have an invitation for the last name "{last}" yet. The RSVP opens for each household when its
+              printed invitation is in the mail. If you have your invitation, make sure that the spelling is correct,
+              or search for a different last name in your household.
+              {contact && <> You can also send an email to {contact}.</>}
+            </p>
+            <a class="button give" href={`/wedding/address?last=${encodeURIComponent(last)}`}>Give us your mailing address</a>
+          </>
+        )}
+      </div>
+      <button class="button" type="submit" data-find-button>Find my invitation</button>
+    </form>
 
-    {
-      searched && matches.length > 0 && (
-        <div class="card results" aria-live="polite">
-          <p class="party">Select your party.</p>
-          <ul>
-            {matches.map((p) => (
-              <li>
-                <a href={`/wedding/rsvp?code=${p.code}`}>
-                  <strong>{p.name}</strong>
-                  <span class="muted">{p.seats} {p.seats === 1 ? 'seat' : 'seats'}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-          <p class="muted small">Your party is not here? Search for a different last name in your party.</p>
-        </div>
-      )
-    }
+    <!-- Step 2, if the invitation is not sent yet: the RSVP is not open for this name. -->
+    <div class="card seated soon" data-soon hidden={!soon}>
+      <p class="party">Invitation for <strong data-soon-name>{soon ? party!.name : ''}</strong></p>
+      <h2>Your RSVP is not open yet.</h2>
+      <p>
+        We did not send the printed invitations yet. The RSVP opens for you when your invitation is in the mail.
+        You do not have to do anything here now.
+      </p>
+      <p data-soon-need hidden={hasAddress}>For the invitation, make sure that we have your mailing address.</p>
+      <p data-soon-have hidden={!hasAddress}>We have your mailing address. Thank you.</p>
+      <a class="button" href={`/wedding/address?code=${soon ? party!.code : ''}`} data-soon-link>{hasAddress ? 'Change my mailing address' : 'Give my mailing address'}</a>
+      <p class="muted small"><a href="/wedding/rsvp" data-back>This is not my name.</a></p>
+    </div>
 
-    {
-      searched && matches.length === 0 && (
-        <p class="card" role="status">
-          We cannot find an invitation with the last name "{last}". Make sure that the spelling is correct, or
-          search for a different last name in your party.
-          {wedding.contactEmail && !wedding.contactEmail.startsWith('[') && <> You can also send an email to {wedding.contactEmail}.</>}
-        </p>
-      )
-    }
-
-    {party && (
-
-    <form class="card seated" method="post" action="/api/rsvp">
-      <input type="hidden" name="code" value={party.code} />
+    <!-- Step 2, if the invitation is sent: the RSVP form. It is always in the page; the script fills in the party. -->
+    <form class="card seated" method="post" action="/api/rsvp" data-form hidden={!open}>
+      <input type="hidden" name="code" value={open ? party!.code : ''} />
       <p class="party">
-        Invitation for <strong>{party.name}</strong>
-        <br /><span class="muted">We saved {party.seats} {party.seats === 1 ? 'seat' : 'seats'} for you.</span>
+        Invitation for <strong data-party-name>{open ? party!.name : ''}</strong>
+        <br /><span class="muted" data-party-seats>{open ? seatsText(party!.seats) : ''}</span>
       </p>
       <label>
         Your full name
@@ -121,7 +152,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       <div class="if-yes">
         <label>
           Number of guests who will come (include yourself)
-          <input name="guests" type="number" min="1" max={party.seats} value={party.seats} inputmode="numeric" />
+          <input name="guests" type="number" min="1" max={open ? party!.seats : 1} value={open ? party!.seats : 1} inputmode="numeric" />
         </label>
 
         <label>
@@ -151,9 +182,8 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       </label>
 
       <button class="button" type="submit">Send RSVP</button>
-      <p class="muted small">To change your reply, search for your name again and send the form again. <a href="/wedding/rsvp">This is not my party.</a></p>
+      <p class="muted small">To change your reply, search for your name again and send the form again. <a href="/wedding/rsvp" data-back>This is not my party.</a></p>
     </form>
-    )}
   </div>
 </Layout>
 
@@ -181,11 +211,53 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .choice { display: flex; align-items: center; gap: 10px; font-weight: 400; font-size: 1rem; }
   .choice input { accent-color: var(--accent); width: 18px; height: 18px; }
   .if-yes { display: grid; gap: 20px; }
-  .results { display: grid; gap: 16px; }
-  .results ul { list-style: none; margin: 0; padding: 0; display: grid; }
-  .results li + li { border-top: 1px solid var(--line); }
-  .results a { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 0; color: inherit; text-decoration: none; }
-  .results a:hover strong, .results a:focus-visible strong { text-decoration: underline; text-underline-offset: 4px; }
+  [hidden] { display: none !important; }
+  .find, .soon { scroll-margin-top: 80px; }
+  .give { justify-self: start; }
+  .soon { display: grid; gap: 14px; justify-items: start; }
+  .soon h2 { font-size: clamp(1.6rem, 4vw, 2rem); margin: 0; }
+  .soon p { margin: 0; }
+  /* The names that match. The script makes these rows, so the rules are global in this card.
+     It is the same list as on the address page. */
+  .results { display: grid; gap: 14px; }
+  .results:empty { display: none; }
+  .results :global(ul) { list-style: none; margin: 0 -14px; padding: 0; display: grid; gap: 2px; }
+  .results :global(.party), .results :global(.none), .results :global(.small) { margin: 0; }
+  .results :global(.none) { color: var(--muted); }
+  /* A name has no line below it. The pointer on a name gives a soft moss block, the name moves a small distance and an arrow shows. */
+  .results :global(.pick) {
+    position: relative; display: flex; align-items: center; gap: 14px;
+    padding: 13px 14px; color: inherit; text-decoration: none; background: none; border-radius: var(--radius);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .results :global(.pick)::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit;
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+    opacity: 0; transition: opacity 0.18s var(--ease);
+  }
+  .results :global(.pick strong), .results :global(.pick .go), .results :global(.pick .note) { position: relative; transition: transform 0.3s var(--glide), opacity 0.18s var(--ease); }
+  .results :global(.pick strong) { margin-right: auto; }
+  .results :global(.pick .note) { font-size: 0.9rem; white-space: nowrap; }
+  .results :global(.pick .go) { color: var(--accent); opacity: 0; transform: translateX(-8px); }
+  .results :global(.pick:focus-visible) { outline: 1px solid var(--text); outline-offset: 0; }
+  .results :global(.pick:focus-visible)::before, .results :global(.pick:active)::before, .results :global(.pick.busy)::before { opacity: 1; }
+  .results :global(.pick:focus-visible strong), .results :global(.pick.busy strong) { transform: translateX(4px); }
+  .results :global(.pick:focus-visible .go), .results :global(.pick.busy .go) { opacity: 1; transform: none; }
+  @media (hover: hover) {
+    .results :global(.pick:hover)::before { opacity: 1; }
+    .results :global(.pick:hover strong) { transform: translateX(4px); }
+    .results :global(.pick:hover .go) { opacity: 1; transform: none; }
+  }
+  /* New names come in with a short fade. */
+  .results :global(li) { animation: name-in 0.28s var(--glide) both; animation-delay: calc(var(--n, 0) * 0.03s); }
+  @keyframes name-in { from { opacity: 0; transform: translateY(6px); } }
+  /* The card that the script shows comes in the same way. */
+  .card.swap { animation: card-in 0.35s var(--glide) both; }
+  @keyframes card-in { from { opacity: 0; transform: translateY(10px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .results :global(li), .card.swap { animation: none; }
+    .results :global(.pick strong), .results :global(.pick .go), .results :global(.pick .note) { transition: none; }
+  }
   small { font-weight: 400; }
   .small { font-size: 0.9rem; margin: 0; }
   .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
@@ -196,13 +268,202 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 
 <script>
   // Show the guest questions only when the guest says yes.
-  const form = document.querySelector<HTMLFormElement>('form[method="post"]');
-  const extra = form?.querySelector<HTMLElement>('.if-yes');
-  if (form && extra) {
+  const rsvp = document.querySelector<HTMLFormElement>('form[method="post"]');
+  const extra = rsvp?.querySelector<HTMLElement>('.if-yes');
+  if (rsvp && extra) {
     const sync = () => {
-      extra.hidden = !!form.querySelector<HTMLInputElement>('input[name="attending"][value="no"]')?.checked;
+      extra.hidden = !!rsvp.querySelector<HTMLInputElement>('input[name="attending"][value="no"]')?.checked;
     };
-    form.addEventListener('change', sync);
+    rsvp.addEventListener('change', sync);
     sync();
+  }
+
+  // The RSVP page with no page reload:
+  // 1. the names show below the box while the guest types (the search is on the server),
+  // 2. a click on a name opens the RSVP form, or "not open yet" if the invitation is not sent,
+  // 3. "This is not my name" goes back to the search.
+  // The address of the page changes with each step, so Back and a reload go to the correct step.
+  type Brief = { code: string; name: string; open: boolean; seats?: number; hasAddress?: boolean };
+  const root = document.querySelector<HTMLElement>('[data-rsvp]');
+  const find = root?.querySelector<HTMLFormElement>('[data-find]');
+  const form = root?.querySelector<HTMLFormElement>('[data-form]');
+  const soon = root?.querySelector<HTMLElement>('[data-soon]');
+  const input = find?.querySelector<HTMLInputElement>('[data-last]');
+  const results = find?.querySelector<HTMLElement>('[data-results]');
+  if (root && find && form && soon && input && results) {
+    const findButton = find.querySelector<HTMLButtonElement>('[data-find-button]')!;
+    const contact = root.dataset.contact ?? '';
+    const PAGE = '/wedding/rsvp';
+    const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const letters = (t: string) => t.normalize('NFD').replace(/[^a-zA-Z]+/g, '').length;
+    const seats = (n: number) => `${n} ${n === 1 ? 'seat' : 'seats'}`;
+    const go = (url: string) => { if (location.pathname + location.search !== url) history.pushState(null, '', url); };
+    const swap = (el: HTMLElement) => {
+      el.classList.remove('swap');
+      void el.offsetWidth;
+      // "in" is the class of the page fade: the card is in view now.
+      el.classList.add('swap', 'in');
+    };
+    const clearError = () => root.querySelector('[data-error]')?.remove();
+    const toTop = (el: HTMLElement) => {
+      const top = el.getBoundingClientRect().top;
+      if (top < 80 || top > window.innerHeight * 0.6) el.scrollIntoView({ block: 'start' });
+    };
+
+    // ---- The three states of the page ----
+    const showFind = (focus = true) => {
+      form.hidden = soon.hidden = true;
+      find.hidden = false;
+      swap(find);
+      if (focus) input.focus({ preventScroll: true });
+    };
+    const showParty = (p: Brief) => {
+      clearError();
+      find.hidden = true;
+      if (p.open) {
+        const n = p.seats ?? 1;
+        form.querySelector<HTMLInputElement>('[name=code]')!.value = p.code;
+        form.querySelector<HTMLElement>('[data-party-name]')!.textContent = p.name;
+        form.querySelector<HTMLElement>('[data-party-seats]')!.textContent = `We saved ${seats(n)} for you.`;
+        const guests = form.querySelector<HTMLInputElement>('[name=guests]')!;
+        guests.max = guests.value = String(n);
+        soon.hidden = true;
+        form.hidden = false;
+        swap(form);
+        form.querySelector<HTMLInputElement>('[name=name]')?.focus({ preventScroll: true });
+        toTop(form);
+      } else {
+        soon.querySelector<HTMLElement>('[data-soon-name]')!.textContent = p.name;
+        soon.querySelector<HTMLElement>('[data-soon-need]')!.hidden = !!p.hasAddress;
+        soon.querySelector<HTMLElement>('[data-soon-have]')!.hidden = !p.hasAddress;
+        const link = soon.querySelector<HTMLAnchorElement>('[data-soon-link]')!;
+        link.href = `/wedding/address?code=${encodeURIComponent(p.code)}`;
+        link.textContent = p.hasAddress ? 'Change my mailing address' : 'Give my mailing address';
+        form.hidden = true;
+        soon.hidden = false;
+        swap(soon);
+        toTop(soon);
+      }
+    };
+
+    // A small screen: keep the box and the names in view (the keyboard of a phone hides the bottom half).
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const room = () => {
+      if (window.innerWidth >= 860 || document.activeElement !== input) return;
+      const view = window.visualViewport?.height ?? window.innerHeight;
+      const card = find.getBoundingClientRect();
+      if (card.bottom <= view || card.top < 90) return;
+      find.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : 'smooth' });
+    };
+    input.addEventListener('focus', room);
+    window.visualViewport?.addEventListener('resize', room);
+
+    // ---- The search while the guest types ----
+    let run = 0; // The number of the last search. An answer for an older search is not shown.
+    let shown = input.value.trim().toLowerCase(); // The text that the list on the page is for.
+    let slow = 0;
+    const setButton = () => { findButton.hidden = results.querySelector('.pick, .give') !== null; };
+    const draw = (matches: Brief[], more: boolean, text: string, sure: boolean) => {
+      if (matches.length) {
+        results.innerHTML =
+          '<p class="party">Select your name.</p><ul>' +
+          matches.map((m, n) => `<li style="--n:${Math.min(n, 8)}"><a class="pick" href="${PAGE}?code=${esc(m.code)}" data-code="${esc(m.code)}"><strong>${esc(m.name)}</strong><span class="note muted">${m.open ? seats(m.seats ?? 1) : 'Not open yet'}</span><span class="go" aria-hidden="true">→</span></a></li>`).join('') +
+          `</ul><p class="muted small">${more ? 'There are more names. Type more letters. ' : ''}Your name is not here? Search for a different last name in your household.</p>`;
+      } else if (sure) {
+        // The guest stopped, or pushed the button: say clearly why there is no name, and what to do.
+        results.innerHTML =
+          `<p class="none" role="status">We do not have an invitation for the last name "${esc(text)}" yet. The RSVP opens for each household when its printed invitation is in the mail. If you have your invitation, make sure that the spelling is correct, or search for a different last name in your household.${contact ? ` You can also send an email to ${esc(contact)}.` : ''}</p>` +
+          `<a class="button give" href="/wedding/address?last=${encodeURIComponent(text)}">Give us your mailing address</a>`;
+      } else {
+        results.innerHTML = '<p class="none">No name yet. Type your full last name.</p>';
+      }
+      setButton();
+      room();
+    };
+    const search = async (sure: boolean) => {
+      const text = input.value.trim().slice(0, 60);
+      const mine = ++run;
+      clearTimeout(slow);
+      if (letters(text) < 2) {
+        results.innerHTML = '';
+        shown = '';
+        setButton();
+        return;
+      }
+      try {
+        const res = await fetch(`/api/rsvp-find?last=${encodeURIComponent(text)}`, { headers: { Accept: 'application/json' } });
+        if (mine !== run) return;
+        if (!res.ok) throw new Error(String(res.status));
+        const data = await res.json();
+        if (mine !== run) return;
+        shown = text.toLowerCase();
+        draw(data.matches ?? [], !!data.more, text, sure);
+        // No name after a short stop: say why.
+        if (!sure && !(data.matches ?? []).length) slow = window.setTimeout(() => { if (mine === run) draw([], false, text, true); }, 1200);
+      } catch {
+        if (mine !== run) return;
+        // The search did not work. With the button, load the page the old way.
+        if (sure) location.href = `${PAGE}?last=${encodeURIComponent(text)}`;
+      }
+    };
+    let wait = 0;
+    input.addEventListener('input', () => {
+      clearTimeout(wait);
+      wait = window.setTimeout(() => search(false), 140);
+    });
+    find.addEventListener('submit', (e) => {
+      e.preventDefault();
+      clearTimeout(wait);
+      clearError();
+      go(`${PAGE}?last=${encodeURIComponent(input.value.trim().slice(0, 60))}`);
+      search(true);
+    });
+
+    // ---- Clicks: a name, and back to the search ----
+    const openCode = async (code: string, link?: HTMLElement) => {
+      link?.classList.add('busy');
+      try {
+        const res = await fetch(`/api/rsvp-find?code=${encodeURIComponent(code)}`, { headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error(String(res.status));
+        const { party } = await res.json();
+        go(`${PAGE}?code=${encodeURIComponent(party.code)}`);
+        showParty(party);
+      } catch {
+        // Load the page the old way: it shows the correct message.
+        location.href = `${PAGE}?code=${encodeURIComponent(code)}`;
+      } finally {
+        link?.classList.remove('busy');
+      }
+    };
+    root.addEventListener('click', (e) => {
+      // A click with a key (new tab) stays a usual link.
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a');
+      if (!a) return;
+      if (a.dataset.code) {
+        e.preventDefault();
+        openCode(a.dataset.code, a);
+      } else if ('back' in a.dataset) {
+        e.preventDefault();
+        clearError();
+        const text = input.value.trim();
+        go(text ? `${PAGE}?last=${encodeURIComponent(text.slice(0, 60))}` : PAGE);
+        showFind();
+        if (text.toLowerCase() !== shown) search(false);
+      }
+    });
+
+    // ---- Back and Forward of the browser ----
+    window.addEventListener('popstate', () => {
+      const q = new URLSearchParams(location.search);
+      const code = q.get('code');
+      if (code) return void openCode(code);
+      const last = (q.get('last') ?? '').trim();
+      if (last && last !== input.value.trim()) input.value = last;
+      showFind(false);
+      if (input.value.trim().toLowerCase() !== shown) search(false);
+    });
+
+    setButton();
   }
 </script>
