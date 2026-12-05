@@ -2,7 +2,6 @@
 // The Details page: all that a guest needs on about two screens, as a board
 // of tiles. Each tile has a small flat picture. Nothing needs a click.
 import Arrow from '../Arrow.astro';
-import Milestones from '../Milestones.astro';
 import { schedule, travel, wedding, registry, faq } from '../../data/wedding';
 
 const [weekday, ...rest] = wedding.date.split(', ');
@@ -132,14 +131,6 @@ const near = travel.thingsToDo.join(', ');
       </section>
     </div>
 
-  <section class="band" id="milestones" aria-labelledby="story-title">
-    <header class="band-head ruled reveal">
-      <p class="label">07</p>
-      <h2 id="story-title">Milestones</h2>
-    </header>
-    <Milestones />
-  </section>
-
   <aside class="end reveal">
     <p class="end-title">See you on {rest.join(', ').replace(/, \d{4}$/, '')}.</p>
     <a class="button" href="/wedding/rsvp">RSVP <Arrow /></a>
@@ -164,12 +155,6 @@ const near = travel.thingsToDo.join(', ');
     .specs { grid-template-columns: 1fr 1fr; }
     .specs > div + div.rsvp { grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); margin-top: 14px; }
   }
-
-  /* ---------- A band: a rule, a small heading, then the content ---------- */
-  .band { padding-top: clamp(44px, 6vw, 72px); }
-  .band-head { display: flex; align-items: baseline; gap: 14px; padding-top: 14px; margin-bottom: 24px; }
-  .band-head h2 { margin: 0; font-size: clamp(1.6rem, 3vw, 2.100rem); }
-  .band-head .label { margin: 0; }
 
   /* ---------- Questions: short, in columns ---------- */
   .qa { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0 28px; }
