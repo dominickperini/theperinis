@@ -1,9 +1,11 @@
 ---
 import Layout from '../../../layouts/Layout.astro';
 import { isAdmin } from '../../../lib/auth';
-import { backfill, getSettings, linkedParties, listParties, stats, type Party } from '../../../lib/guests';
+import { backfill, getSettings, groupNames, linkedParties, listParties, stats, type Party } from '../../../lib/guests';
+import { listRsvps } from '../../../lib/rsvp';
 import { listAddresses, type Address } from '../../../lib/addresses';
 import { recentChanges, type LogEntry } from '../../../lib/adminlog';
+import { wedding } from '../../../data/wedding';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store');
@@ -20,10 +22,15 @@ let next: Party[] = [];
 let addresses = new Map<string, Address>();
 let linked = new Map<string, Party[]>();
 let log: LogEntry[] = [];
+let groups: string[] = [];
+// What guests typed in "dietary needs" on the RSVP form, by invitation code.
+let rsvpDiet = new Map<string, string>();
 if (admin) {
   parties = await listParties();
   linked = await linkedParties();
   log = await recentChanges(40);
+  groups = groupNames(await getSettings(), parties);
+  rsvpDiet = new Map((await listRsvps()).filter((r) => r.code && r.dietary).map((r) => [r.code!, r.dietary]));
   addresses = new Map((await listAddresses()).map((a) => [a.code, a]));
   s = stats(parties, await getSettings());
   next = s.aNotInvited === 0 ? backfill(parties, s.open) : [];
@@ -48,13 +55,32 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 const rsvpText = (p: Party) =>
   ({ not_invited: '', invited: 'Waiting', attending: `Yes · ${p.attending}`, declined: 'No' })[p.status];
 const membersOf = (p: Party) => linked.get(p.code) ?? [];
+// Each group has a colour, in the order that the groups were made.
+const COLORS = ['#55653f', '#b08a3e', '#4f6b7a', '#a3553f', '#7b5a7a', '#3f6b5c', '#8a6d4b', '#6b6f7a'];
+const colorOf = (group?: string) => (group ? COLORS[Math.max(0, groups.indexOf(group)) % COLORS.length] : 'transparent');
+const inGroup = (g: string) => parties.filter((p) => (p.group ?? '') === g);
+const groupCards = [
+  ...groups.map((g) => ({ name: g, title: g, parties: inGroup(g) })),
+  { name: '', title: 'No group', parties: inGroup('') },
+];
+// A circle is larger when the group has more seats.
+const circleSize = (list: Party[]) => Math.round(Math.min(168, 112 + 7 * Math.sqrt(seatsOf(list))));
+// Ideas for the first groups. One click makes the group.
+const ideas = [
+  `${wedding.couple.first}'s immediate household`,
+  `${wedding.couple.second}'s immediate household`,
+  `${wedding.couple.first}'s family`,
+  `${wedding.couple.second}'s family`,
+  'Friends',
+].filter((idea) => !groups.some((g) => g.toLowerCase() === idea.toLowerCase()));
+const dietOf = (p: Party) => [p.dietary, rsvpDiet.has(p.code) && `RSVP: ${rsvpDiet.get(p.code)}`].filter(Boolean).join(' · ');
 // What the "Change" window needs for one invitation.
 const rowData = (p: Party) =>
   JSON.stringify({
     code: p.code, name: p.name, email: p.email, phone: p.phone ?? '', list: p.list, seats: p.seats,
     reply: p.status === 'not_invited' ? 'not_invited' : p.status === 'invited' ? 'waiting' : p.status === 'declined' ? '0' : String(p.attending),
     addressLink: addressLink(p), rsvpLink: link(p), hasAddress: addresses.has(p.code),
-    plusOne: !!p.plusOne,
+    plusOne: !!p.plusOne, group: p.group ?? '', dietary: p.dietary ?? '', rsvpDiet: rsvpDiet.get(p.code) ?? '',
     members: membersOf(p).map((m) => ({ code: m.code, name: m.name, seats: m.seats })),
     address: addresses.has(p.code)
       ? (({ name, line1, line2, city, region, postal, country }) => ({ envelope: name, line1, line2, city, region, postal, country }))(addresses.get(p.code)!)
@@ -68,6 +94,7 @@ const flags = (p: Party) =>
     !addresses.has(p.code) && 'noaddr',
     p.plusOne && 'plus',
     membersOf(p).length > 0 && 'linked',
+    dietOf(p) && 'diet',
   ].filter(Boolean).join(' ');
 const has = (flag: string) => parties.filter((p) => flags(p).split(' ').includes(flag)).length;
 const filters = [
@@ -76,6 +103,7 @@ const filters = [
   { id: 'noaddr', label: 'No address', n: has('noaddr') },
   { id: 'plus', label: 'With a +1', n: has('plus') },
   { id: 'linked', label: 'Linked', n: has('linked') },
+  { id: 'diet', label: 'Dietary needs', n: has('diet') },
 ].filter((f) => f.n > 0);
 const aToInvite = aParties.filter((p) => p.status === 'not_invited');
 const lists = [
@@ -219,16 +247,47 @@ const lists = [
                   </div>
                 )}
               </div>
+              <div class="groups-bar">
+                <div class="view" role="group" aria-label="View">
+                  <button type="button" class="pill" data-view="lists" aria-pressed="true">A and B lists</button>
+                  <button type="button" class="pill" data-view="groups" aria-pressed="false">Groups</button>
+                </div>
+              </div>
+              <div class="circles" role="group" aria-label="Groups">
+                {groups.map((g) => (
+                  <button type="button" class="circle" data-circle={g} aria-pressed="false" style={`--group:${colorOf(g)};--d:${circleSize(inGroup(g))}px`}>
+                    <span class="c-name">{g}</span>
+                    <span class="c-count">{count(inGroup(g).length, 'invitation')} · {count(seatsOf(inGroup(g)), 'seat')}</span>
+                  </button>
+                ))}
+                <button type="button" class="circle loose" data-circle="" aria-pressed="false" style={`--d:${circleSize(inGroup(''))}px`}>
+                  <span class="c-name">No group</span>
+                  <span class="c-count">{count(inGroup('').length, 'invitation')}</span>
+                </button>
+                <button type="button" class="circle add" data-new-group>
+                  <span class="c-name">+ New group</span>
+                </button>
+              </div>
+              {ideas.length > 0 && (
+                <p class="small ideas">
+                  <span class="muted">Ideas:</span>
+                  {ideas.map((idea) => <button type="button" class="pill new-group" data-idea={idea}>+ {idea}</button>)}
+                </p>
+              )}
+              <p class="muted small how">
+                Each circle is a group. <strong>Drag a row onto a circle</strong> to put it in that group.
+                On a phone, tick names and then tap a circle. With no names ticked, a circle shows only its group.
+              </p>
               <p class="muted small how">
                 Click a row to change it. <strong>+1</strong> gives or removes one seat for a guest.{' '}
                 <strong>→ A</strong> and <strong>→ B</strong> move the invitation to the other list.
-                To link people into one party, tick their names.
+                Tick names to link them into one party.
               </p>
             </div>
           )}
 
           {lists.map((l) => (
-            <section class="card list" id={`list-${l.id}`}>
+            <section class="card list" id={`list-${l.id}`} data-list-card>
               <h2>
                 {l.title} <small class="muted">{count(l.parties.length, 'invitation')}, {count(seatsOf(l.parties), 'seat')}</small>
               </h2>
@@ -250,15 +309,18 @@ const lists = [
                   </thead>
                   <tbody>
                     {l.parties.map((p) => (
-                      <tr class:list={[p.status, changed.has(p.code) && 'changed']} data-code={p.code} data-flags={flags(p)} data-party={rowData(p)}>
+                      <tr class:list={[p.status, changed.has(p.code) && 'changed']} data-code={p.code} data-flags={flags(p)} data-group={p.group ?? ''} data-party={rowData(p)}>
                         <td class="pick"><input type="checkbox" data-pick aria-label={`Select ${p.name}`} /></td>
                         <td class="name" data-focus="name">
                           <strong>{p.name}</strong>
                           {p.plusOne && <span class="tag plus" title="One seat is for a guest that this person brings">+1</span>}
                           {membersOf(p).length > 0 && <span class="tag" title={`Linked: ${membersOf(p).map((m) => m.name).join('; ')}`}>Linked {membersOf(p).length + 1}</span>}
+                          {p.group && <span class="tag group"><i class="dot" style={`background:${colorOf(p.group)}`}></i>{p.group}</span>}
+                          <span class="tag in-list">{p.list} list</span>
                           {changed.has(p.code) && <span class="tag new">Changed</span>}
                           {p.addedByGuest && <span class="muted small"> (added by guest)</span>}
                           <div class="muted small" data-focus="phone">{[p.email, p.phone].filter(Boolean).join(' · ') || 'No email or phone'}</div>
+                          {dietOf(p) && <div class="small diet" data-focus="dietary">Diet: {dietOf(p)}</div>}
                         </td>
                         <td data-label="Seats" data-focus="seats">{p.seats}</td>
                         <td data-label="Save the date" class:list={[!p.stdSentAt && 'empty']}>{p.stdSentAt ? <span class="have">Sent {fmt(p.stdSentAt)}</span> : <span class="none">—</span>}</td>
@@ -277,11 +339,56 @@ const lists = [
             </section>
           ))}
 
+          {parties.length > 0 && groupCards.map((g) => (
+            <section class="card list group-card" data-group-card={g.name} style={`--group:${colorOf(g.name)}`} hidden>
+              <h2>
+                {g.name && <i class="dot big"></i>}{g.title}{' '}
+                <small class="muted">{count(g.parties.length, 'invitation')}, {count(seatsOf(g.parties), 'seat')}</small>
+              </h2>
+              {g.name ? (
+                <p class="small group-tools">
+                  <button type="button" class="link" data-group-rename={g.name}>Rename</button>
+                  <button type="button" class="link danger" data-group-delete={g.name}>Delete this group</button>
+                </p>
+              ) : (
+                <p class="muted small">These invitations are not in a group. Tick names and select a group in the bar at the bottom.</p>
+              )}
+              <p class="muted" data-empty hidden>Nobody is in this group yet. In a different group or in the lists, tick names and select this group in the bar at the bottom.</p>
+              <table class="guests">
+                <thead>
+                  <tr>
+                    <th><span class="sr">Select</span></th>
+                    <th>Name</th>
+                    <th>Seats</th>
+                    <th>Save the date</th>
+                    <th>Address</th>
+                    <th>RSVP</th>
+                    <th><span class="sr">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </section>
+          ))}
+
+          <div class="dock" data-dock hidden aria-hidden="true">
+            <strong>Drop on a group</strong>
+            {groups.map((g) => <span class="drop" data-drop={g} style={`--group:${colorOf(g)}`}><i class="dot"></i>{g}</span>)}
+            <span class="drop loose" data-drop="">No group</span>
+            <span class="drop loose" data-drop-new>+ New group</span>
+          </div>
+
           <div class="bulk" data-bulk hidden role="region" aria-label="Selected names">
             <strong data-bulk-count>0 selected</strong>
             <button type="button" class="button" data-bulk-link>Link into one party</button>
             <button type="button" class="pill" data-bulk-move="A">→ A list</button>
             <button type="button" class="pill" data-bulk-move="B">→ B list</button>
+            <select data-bulk-group aria-label="Add the selected names to a group">
+              <option value="">Add to group…</option>
+              {groups.map((g) => <option value={g}>{g}</option>)}
+              <option value="__new">New group…</option>
+              <option value="__none">No group</option>
+            </select>
             <button type="button" class="link" data-bulk-clear>Clear</button>
           </div>
           <form id="quick" method="post" action="/api/admin" hidden></form>
@@ -321,6 +428,18 @@ const lists = [
               <label class="full">Invitation and RSVP
                 <select name="reply"></select>
                 <span class="muted small hint">Change this only when you mail the invitations (step 4), or when a guest gave you the reply directly.</span>
+              </label>
+              <label>Group
+                <select name="group">
+                  <option value="">No group</option>
+                  {groups.map((g) => <option value={g}>{g}</option>)}
+                  <option value="__new">New group…</option>
+                </select>
+              </label>
+              <label data-group-new hidden>Name of the new group <input name="groupNew" maxlength="40" autocomplete="off" /></label>
+              <label class="full">Dietary needs
+                <input name="dietary" maxlength="300" autocomplete="off" placeholder="For example: Jane: vegetarian. Tom: no nuts." />
+                <span class="muted small hint" data-rsvp-diet hidden></span>
               </label>
               <div class="full members" data-members hidden>
                 <h3>Linked into this party</h3>
@@ -461,6 +580,9 @@ const lists = [
 </Layout>
 
 <style>
+  /* Each action loads this page again. No page fade and no card fade here, so the page is ready at once. */
+  @view-transition { navigation: none; }
+  :global(.js) .admin .card { opacity: 1; transform: none; transition: none; }
   .admin { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
   .admin h1 { font-size: clamp(2.4rem, 6vw, 4rem); margin: 0; }
   .admin .card { margin-bottom: 16px; }
@@ -524,6 +646,67 @@ const lists = [
     border: 1px solid var(--line); color: var(--muted); vertical-align: 0.1em; white-space: nowrap;
   }
   .tag.plus { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  .tag.group { color: var(--text); text-transform: none; letter-spacing: 0; font-size: 0.75rem; }
+  .dot { display: inline-block; width: 8px; height: 8px; margin-right: 5px; background: var(--group, var(--muted)); vertical-align: 0.02em; }
+  .dot.big { width: 14px; height: 14px; margin-right: 10px; vertical-align: 0.05em; }
+  /* The list of a row shows only in the groups view, where the A and B cards are not there. */
+  .tag.in-list { display: none; }
+  .admin.by-group .tag.in-list { display: inline-block; }
+  /* In the groups view the card says the group, so the row does not. */
+  .admin.by-group .group-card .tag.group { display: none; }
+  .admin.by-group [data-list-card] { display: none; }
+  .diet { color: #8a5a1e; margin-top: 2px; }
+  .groups-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .view { display: flex; }
+  .view .pill + .pill { margin-left: -1px; }
+  .view .pill[aria-pressed='true'] { background: var(--text); border-color: var(--text); }
+  .new-group { border-style: dashed; }
+
+  /* The groups as circles. A circle is a button and a place to drop rows. */
+  .circles { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 6px 0; }
+  .circle {
+    --group: var(--muted);
+    width: var(--d, 112px); height: var(--d, 112px); flex: none; border-radius: 50%; padding: 12px;
+    display: grid; place-content: center; gap: 4px; text-align: center;
+    font: inherit; font-size: 0.8rem; line-height: 1.2; color: var(--text); cursor: pointer;
+    border: 2px solid var(--group); background: color-mix(in srgb, var(--group) 9%, var(--surface));
+    transition: transform 0.25s var(--glide);
+  }
+  .circle:hover { transform: scale(1.04); }
+  .circle .c-name { font-weight: 600; overflow-wrap: anywhere; }
+  .circle .c-count { font-size: 0.68rem; color: var(--muted); }
+  .circle[aria-pressed='true'] { background: var(--group); color: var(--bg); }
+  .circle[aria-pressed='true'] .c-count { color: inherit; opacity: 0.85; }
+  .circle.loose, .circle.add { border-style: dashed; border-width: 1px; background: none; }
+  .circle.add { --d: 112px; color: var(--muted); }
+  .circle.over, .drop.over { transform: scale(1.1); background: color-mix(in srgb, var(--group) 32%, var(--surface)); border-style: solid; }
+  .group-card.over { box-shadow: 0 0 0 2px var(--group, var(--muted)); }
+  .ideas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+  .guests tbody tr.drag td { opacity: 0.45; }
+  @media (max-width: 560px) {
+    .circles { gap: 10px; }
+    .circle, .circle.add { width: 100px; height: 100px; font-size: 0.72rem; padding: 8px; }
+    .circle .c-count { font-size: 0.64rem; }
+  }
+
+  /* While you drag a row, the groups show at the bottom of the screen too. */
+  .dock {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 21;
+    display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; justify-content: center;
+    width: max-content; max-width: calc(100vw - 24px); padding: 12px 18px; background: var(--text); color: var(--bg);
+  }
+  .dock[hidden] { display: none; }
+  .dock strong { margin-right: 6px; font-size: 0.9rem; }
+  .drop {
+    --group: var(--muted);
+    padding: 9px 14px; border-radius: 999px; border: 2px solid var(--group); background: var(--surface); color: var(--text);
+    font-size: 0.85rem; white-space: nowrap; transition: transform 0.2s var(--glide);
+  }
+  .drop.loose { border-style: dashed; border-width: 1px; }
+  .drop .dot { background: var(--group); }
+  .group-card { border-top: 3px solid var(--group); }
+  .group-card[hidden] { display: none; }
+  .group-tools { display: flex; gap: 18px; margin: -6px 0 12px; }
   .tag.new { border-color: var(--accent); color: var(--accent); }
 
   /* The lists: rows of facts, with three small actions. All other changes are in the "Change" window. */
@@ -587,6 +770,11 @@ const lists = [
   .bulk .pill { color: var(--bg); border-color: color-mix(in srgb, var(--bg) 45%, transparent); }
   .bulk .pill:hover { border-color: var(--bg); }
   .bulk .link { color: var(--bg); }
+  .bulk select {
+    font-size: 0.8rem; padding: 6px 30px 6px 9px; color: var(--bg); border-color: color-mix(in srgb, var(--bg) 45%, transparent);
+    background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23f2ede2' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 10px center / 10px;
+  }
+  .bulk select option { color: #2a2824; background: #f6f1e7; }
 
   /* The message for the last action. It stays in view until you close it. */
   .toast {
@@ -660,14 +848,10 @@ const lists = [
     try { sessionStorage.setItem(PLACE, String(window.scrollY)); } catch { /* No storage: the page starts at the top. */ }
   }
   const toast = document.querySelector<HTMLElement>('[data-toast]');
+  let place: string | null = null;
   try {
-    const y = sessionStorage.getItem(PLACE);
+    place = sessionStorage.getItem(PLACE);
     sessionStorage.removeItem(PLACE);
-    if (y !== null && toast) {
-      document.documentElement.style.scrollBehavior = 'auto';
-      window.scrollTo(0, Number(y));
-      document.documentElement.style.scrollBehavior = '';
-    }
   } catch { /* No storage. */ }
   toast?.querySelector('[data-toast-close]')?.addEventListener('click', () => (toast.hidden = true));
   // Take the message out of the address, so a reload does not show it again.
@@ -727,12 +911,25 @@ const lists = [
     };
     seats.addEventListener('change', () => fillReply(reply.value));
     const members = dialog.querySelector<HTMLElement>('[data-members]')!;
+    const groupNew = dialog.querySelector<HTMLElement>('[data-group-new]')!;
+    const rsvpDiet = dialog.querySelector<HTMLElement>('[data-rsvp-diet]')!;
+    // "New group…" in the menu shows a field for the name.
+    field<HTMLSelectElement>('group').addEventListener('change', (e) => {
+      groupNew.hidden = (e.currentTarget as HTMLSelectElement).value !== '__new';
+      if (!groupNew.hidden) field<HTMLInputElement>('groupNew').focus();
+    });
     // Open the window for one row. "focus" is the field to start in.
     const openRow = (tr: HTMLElement, focus = '') => {
       const data = JSON.parse(tr.dataset.party ?? '{}');
       open = data;
       for (const key of ['code', 'name', 'email', 'phone', 'list', 'seats']) field<HTMLInputElement>(key).value = String(data[key] ?? '');
       for (const key of ['line1', 'line2', 'city', 'region', 'postal', 'country', 'envelope']) field<HTMLInputElement>(key).value = String(data.address?.[key] ?? '');
+      field<HTMLSelectElement>('group').value = String(data.group ?? '');
+      field<HTMLInputElement>('groupNew').value = '';
+      groupNew.hidden = true;
+      field<HTMLInputElement>('dietary').value = String(data.dietary ?? '');
+      rsvpDiet.hidden = !data.rsvpDiet;
+      rsvpDiet.textContent = data.rsvpDiet ? `This guest typed on the RSVP form: ${data.rsvpDiet}` : '';
       fillReply(String(data.reply));
       // The names that are linked into this party, each with "Unlink".
       const linked: { code: string; name: string; seats: number }[] = data.members ?? [];
@@ -781,14 +978,139 @@ const lists = [
   const rows = [...document.querySelectorAll<HTMLTableRowElement>('.guests tbody tr')];
   const find = document.querySelector<HTMLInputElement>('[data-find]');
   const filterButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-filter]')];
+  const circles = [...document.querySelectorAll<HTMLButtonElement>('[data-circle]')];
   let flag = '';
+  let group: string | null = null; // The one group to show. null = all the groups.
+  let view = 'lists';
+  let showCards = () => {};
   const show = () => {
     const q = (find?.value ?? '').trim().toLowerCase();
     for (const tr of rows) {
       const name = (tr.querySelector('.name')?.textContent ?? '').toLowerCase();
-      tr.hidden = (q !== '' && !name.includes(q)) || (flag !== '' && !(tr.dataset.flags ?? '').split(' ').includes(flag));
+      tr.hidden =
+        (q !== '' && !name.includes(q)) ||
+        (flag !== '' && !(tr.dataset.flags ?? '').split(' ').includes(flag)) ||
+        (group !== null && (tr.dataset.group ?? '') !== group);
+    }
+    showCards();
+  };
+  // Put rows in a group. An empty name takes them out of their group.
+  const askName = (text: string, start = '') => (window.prompt(text, start) ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const NEW = 'Name of the new group (for example: College friends)';
+  const putInGroup = (codes: string[], name: string | null) => {
+    // null = a new group: ask for its name.
+    const to = name === null ? askName(NEW) : name;
+    if (!codes.length || (name === null && !to)) return;
+    quick('group', codes, { group: to });
+  };
+  circles.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      // With names ticked, a click on a circle puts them in that group.
+      const sel = picked();
+      if (sel.length) return putInGroup(sel.map((tr) => tr.dataset.code ?? ''), btn.dataset.circle ?? '');
+      // With no names ticked, it shows only that group. A second click shows all the groups again.
+      group = group === btn.dataset.circle ? null : (btn.dataset.circle ?? null);
+      circles.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.circle === group)));
+      show();
+    });
+  });
+
+  // Two views of the same rows: the A and B lists, or one card for each group.
+  const VIEW = 'admin-view';
+  const admin = document.querySelector<HTMLElement>('.admin');
+  const home = new Map(rows.map((tr) => [tr, tr.parentElement!]));
+  const cards = [...document.querySelectorAll<HTMLElement>('[data-group-card]')];
+  const viewButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-view]')];
+  showCards = () => {
+    for (const card of cards) {
+      const n = card.querySelectorAll('tbody tr').length;
+      // The "No group" card shows only when it has names. A selected circle shows only its card.
+      card.hidden = view !== 'groups' || (card.dataset.groupCard === '' && n === 0) || (group !== null && card.dataset.groupCard !== group);
+      card.querySelector<HTMLElement>('[data-empty]')!.hidden = n > 0 || card.dataset.groupCard === '';
+      card.querySelector<HTMLElement>('table')!.hidden = n === 0;
     }
   };
+  const setView = (next: string) => {
+    view = next === 'groups' ? 'groups' : 'lists';
+    admin?.classList.toggle('by-group', view === 'groups');
+    viewButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+    for (const tr of rows) {
+      const card = cards.find((c) => c.dataset.groupCard === (tr.dataset.group ?? ''));
+      (view === 'groups' && card ? card.querySelector('tbody')! : home.get(tr)!).append(tr);
+    }
+    show();
+    try { localStorage.setItem(VIEW, view); } catch { /* No storage: the view starts as the lists. */ }
+  };
+  viewButtons.forEach((b) => b.addEventListener('click', () => setView(b.dataset.view ?? 'lists')));
+  try { if (localStorage.getItem(VIEW) === 'groups') setView('groups'); } catch { /* No storage. */ }
+
+  // Make, rename and delete a group.
+  document.querySelector('[data-new-group]')?.addEventListener('click', () => {
+    // With names ticked, the new group gets them.
+    const sel = picked();
+    if (sel.length) return putInGroup(sel.map((tr) => tr.dataset.code ?? ''), null);
+    const name = askName(NEW);
+    if (name) quick('group-add', [], { group: name });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-idea]').forEach((btn) => {
+    btn.addEventListener('click', () => quick('group-add', [], { group: btn.dataset.idea ?? '' }));
+  });
+
+  // Drag a row onto a circle, a group card, or the bar at the bottom. If the row is ticked, all the ticked rows go.
+  const dock = document.querySelector<HTMLElement>('[data-dock]');
+  let dragging: string[] = [];
+  const stopDrag = () => {
+    dragging = [];
+    rows.forEach((tr) => tr.classList.remove('drag'));
+    document.querySelectorAll('.over').forEach((el) => el.classList.remove('over'));
+    if (dock) dock.hidden = true;
+  };
+  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    rows.forEach((tr) => {
+      tr.draggable = true;
+      tr.addEventListener('dragstart', (e) => {
+        const sel = picked();
+        const moving = sel.includes(tr) ? sel : [tr];
+        dragging = moving.map((r) => r.dataset.code ?? '');
+        moving.forEach((r) => r.classList.add('drag'));
+        e.dataTransfer?.setData('text/plain', moving.map(nameOf).join(', '));
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+        if (dock) dock.hidden = false;
+      });
+      tr.addEventListener('dragend', stopDrag);
+    });
+    document.querySelectorAll<HTMLElement>('[data-circle], [data-drop], [data-drop-new], [data-new-group], [data-group-card]').forEach((el) => {
+      el.addEventListener('dragover', (e) => {
+        if (!dragging.length) return;
+        e.preventDefault();
+        el.classList.add('over');
+      });
+      el.addEventListener('dragleave', (e) => {
+        if (!el.contains(e.relatedTarget as Node | null)) el.classList.remove('over');
+      });
+      el.addEventListener('drop', (e) => {
+        if (!dragging.length) return;
+        e.preventDefault();
+        const codes = dragging;
+        const fresh = 'dropNew' in el.dataset || 'newGroup' in el.dataset;
+        stopDrag();
+        putInGroup(codes, fresh ? null : (el.dataset.circle ?? el.dataset.drop ?? el.dataset.groupCard ?? ''));
+      });
+    });
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-group-rename]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const from = btn.dataset.groupRename ?? '';
+      const to = askName(`New name for the group ${from}`, from);
+      if (to && to !== from) quick('group-rename', [], { from, to });
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-group-delete]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const name = btn.dataset.groupDelete ?? '';
+      if (confirm(`Delete the group ${name}? The people stay on the lists, with no group.`)) quick('group-delete', [], { group: name });
+    });
+  });
   find?.addEventListener('input', show);
   filterButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -835,6 +1157,15 @@ const lists = [
   bar?.querySelectorAll<HTMLButtonElement>('[data-bulk-move]').forEach((btn) => {
     btn.addEventListener('click', () => quick('move', picked().map((tr) => tr.dataset.code ?? ''), { list: btn.dataset.bulkMove ?? 'B' }));
   });
+  // The menu in the bar puts the ticked names in a group.
+  const toGroup = bar?.querySelector<HTMLSelectElement>('[data-bulk-group]');
+  toGroup?.addEventListener('change', () => {
+    const value = toGroup.value;
+    toGroup.value = '';
+    const codes = picked().map((tr) => tr.dataset.code ?? '');
+    if (!value || !codes.length) return;
+    putInGroup(codes, value === '__new' ? null : value === '__none' ? '' : value);
+  });
   bar?.querySelector('[data-bulk-link]')?.addEventListener('click', () => {
     const sel = picked();
     if (sel.length < 2) return;
@@ -847,4 +1178,10 @@ const lists = [
   });
   // A browser can keep the ticks when you go back to the page.
   refresh();
+  // Go back to the place on the page, after the rows are in their view.
+  if (place !== null && toast) {
+    document.documentElement.style.scrollBehavior = 'auto';
+    window.scrollTo(0, Number(place));
+    document.documentElement.style.scrollBehavior = '';
+  }
 </script>

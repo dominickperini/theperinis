@@ -1,7 +1,9 @@
 import type { APIRoute } from 'astro';
 import { isAdmin, keyMatches, logIn, logOut } from '../../../lib/auth';
 import {
+  addGroup,
   addParties,
+  deleteGroup,
   deleteParty,
   getParty,
   getSettings,
@@ -12,9 +14,12 @@ import {
   moveParties,
   normalizeName,
   parseGuestLines,
+  renameGroup,
   reviewParty,
   saveSettings,
   setContact,
+  setDetails,
+  setGroup,
   setNotInvited,
   setPlusOne,
   setReply,
@@ -138,6 +143,14 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
           }
         }
       }
+      // The group and the dietary needs. "New group" in the menu uses the name in the text field.
+      if (form.has('group') || form.has('dietary')) {
+        const pick = String(form.get('group') ?? '');
+        await setDetails(party.code, {
+          group: !form.has('group') ? undefined : pick !== '__new' ? pick : text('groupNew', 40) || undefined,
+          dietary: form.has('dietary') ? String(form.get('dietary') ?? '') : undefined,
+        });
+      }
       // Say what changed, for the record of changes.
       const after = (await getParty(party.code)) ?? party;
       const changes: string[] = [];
@@ -148,6 +161,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
         if (was.list !== after.list) changes.push(`moved to the ${after.list} list`);
         if (was.seats !== after.seats) changes.push(`${seatsText(after.seats)} (was ${was.seats})`);
         if (was.status !== after.status || was.attending !== after.attending) changes.push('invitation or RSVP state');
+        if ((was.group ?? '') !== (after.group ?? '')) changes.push(after.group ? `group ${after.group}` : 'no group');
+        if ((was.dietary ?? '') !== (after.dietary ?? '')) changes.push('dietary needs');
       }
       if (!changes.length && !addressNote) return fail(`${after.name}: nothing changed.`);
       return done(`Saved ${after.name}${changes.length ? `: ${changes.join(', ')}.` : '.'}${addressNote}`, [party.code]);
@@ -164,6 +179,27 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
       if (!moved.length) return fail(`Nothing changed. These names are on the ${list} list already.`);
       const names = moved.length <= 3 ? moved.map((p) => p.name).join('; ') : `${moved.length} invitations`;
       return done(`Moved to the ${list} list: ${names}.`, moved.map((p) => p.code));
+    }
+    case 'group': {
+      // Put the ticked names in a group, or take them out of their group (empty name).
+      const { group, changed } = await setGroup(form.getAll('code').map(String), text('group', 40));
+      if (!changed.length) return fail(group ? `Nothing changed. These names are in ${group} already.` : 'Nothing changed.');
+      const names = changed.length <= 3 ? changed.map((p) => p.name).join('; ') : `${changed.length} invitations`;
+      return done(group ? `Added to the group ${group}: ${names}.` : `Removed from the group: ${names}.`, changed.map((p) => p.code));
+    }
+    case 'group-add': {
+      const name = await addGroup(text('group', 40));
+      return name ? done(`The group ${name} is ready. Drag rows onto its circle, or tick names and then click the circle.`) : fail('Type a name for the group.');
+    }
+    case 'group-rename': {
+      const from = text('from', 40);
+      const { name, count } = await renameGroup(from, text('to', 40));
+      return name ? done(`The group ${from} is now ${name} (${count} ${count === 1 ? 'invitation' : 'invitations'}).`) : fail('Type a new name for the group.');
+    }
+    case 'group-delete': {
+      const name = text('group', 40);
+      const n = await deleteGroup(name);
+      return done(`Deleted the group ${name}. ${n} ${n === 1 ? 'invitation stays' : 'invitations stay'} on the lists, with no group.`);
     }
     case 'link': {
       const { party, linked, error } = await linkParties(form.getAll('code').map(String));
