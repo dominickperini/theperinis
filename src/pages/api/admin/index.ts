@@ -12,7 +12,9 @@ import {
   reviewParty,
   saveSettings,
   setContact,
+  setNotInvited,
   setReply,
+  updateParty,
 } from '../../../lib/guests';
 
 export const prerender = false;
@@ -23,7 +25,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const action = String(form.get('action') ?? '');
   // Pages that post here can ask to come back to themselves.
   const back = form.get('back') === 'save-the-dates' ? '/wedding/admin/save-the-dates' : '/wedding/admin';
-  const done = (msg: string) => redirect(`${back}?msg=${encodeURIComponent(msg)}`, 303);
+  const tab = back.endsWith('save-the-dates') && form.get('list') === 'B' ? '&list=B' : '';
+  const done = (msg: string) => redirect(`${back}?msg=${encodeURIComponent(msg)}${tab}`, 303);
   const json = form.get('ajax') === '1';
 
   if (action === 'login') {
@@ -39,10 +42,22 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
 
   switch (action) {
     case 'import': {
-      const { rows, errors } = parseGuestLines(String(form.get('lines') ?? ''));
+      const { rows, errors } = parseGuestLines(String(form.get('lines') ?? ''), form.get('defaultList') === 'A' ? 'A' : 'B');
       if (errors.length) return done(`Nothing added. ${errors.slice(0, 3).join(' ')}`);
-      const n = await addParties(rows);
-      return done(`Added ${n} ${n === 1 ? 'invitation' : 'invitations'}.`);
+      // A name that is on the list already is not added again (for example when you paste the same rows twice).
+      const seen = new Set((await listParties()).map((p) => normalizeName(p.name)));
+      const fresh = rows.filter((r) => {
+        const key = normalizeName(r.name);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      const skipped = rows.length - fresh.length;
+      const n = await addParties(fresh);
+      return done(
+        `Added ${n} ${n === 1 ? 'invitation' : 'invitations'}.` +
+          (skipped ? ` Skipped ${skipped} that ${skipped === 1 ? 'is' : 'are'} on the list already.` : ''),
+      );
     }
     case 'invite': {
       const codes = form.getAll('code').map(String);
@@ -52,9 +67,23 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     case 'reply': {
       const code = String(form.get('code') ?? '');
       const value = String(form.get('reply') ?? '');
+      if (value === 'not_invited') {
+        const p = await setNotInvited(code);
+        return done(p ? `${p.name}: the invitation is marked as not sent.` : 'We cannot find this invitation.');
+      }
       const reply = value === 'waiting' ? null : Math.max(0, Number.parseInt(value, 10) || 0);
       const party = await setReply(code, reply);
       return done(party ? `Saved the reply for ${party.name}.` : 'We cannot find this invitation.');
+    }
+    case 'edit': {
+      const { party, error } = await updateParty(String(form.get('code') ?? ''), {
+        name: String(form.get('name') ?? ''),
+        email: String(form.get('email') ?? ''),
+        phone: String(form.get('phone') ?? ''),
+        list: String(form.get('list') ?? ''),
+        seats: Number.parseInt(String(form.get('seats') ?? ''), 10),
+      });
+      return done(party ? `Saved the changes for ${party.name}.` : (error ?? 'Nothing changed.'));
     }
     case 'contact': {
       const party = await setContact(String(form.get('code') ?? ''), String(form.get('email') ?? ''), String(form.get('phone') ?? ''));

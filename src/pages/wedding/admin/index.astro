@@ -23,17 +23,26 @@ if (admin) {
 }
 const link = (p: Party) => `${Astro.url.origin}/wedding/rsvp?code=${p.code}`;
 const addressLink = (p: Party) => `${Astro.url.origin}/wedding/address?code=${p.code}`;
+const generalLink = `${Astro.url.origin}/wedding/address`;
+const seatsOf = (list: Party[]) => list.reduce((n, p) => n + p.seats, 0);
 const aParties = parties.filter((p) => p.list === 'A');
-const aAddresses = aParties.filter((p) => addresses.has(p.code)).length;
+const bParties = parties.filter((p) => p.list === 'B');
 const allAddresses = parties.filter((p) => addresses.has(p.code)).length;
+const stdSent = parties.filter((p) => p.stdSentAt).length;
+const noContact = parties.filter((p) => !p.email && !p.phone).length;
+const invited = parties.filter((p) => p.status !== 'not_invited').length;
 // Names that guests added on the address form, which we did not check yet.
 const toCheck = parties.filter((p) => p.addedByGuest && !p.reviewedAt);
+// ?edit=CODE opens the form to change one invitation.
+const editing = admin ? parties.find((p) => p.code === (Astro.url.searchParams.get('edit') ?? '').toUpperCase()) : undefined;
 const oneLine = (a: Address) => [a.line1, a.line2, a.city, [a.region, a.postal].filter(Boolean).join(' '), a.country === 'United States' ? '' : a.country].filter(Boolean).join(', ');
+const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const statusText = (p: Party) =>
-  ({ not_invited: 'Not invited', invited: 'Waiting for reply', attending: `Yes, ${p.attending}`, declined: 'No' })[p.status];
+  ({ not_invited: 'Not sent', invited: 'Sent, no reply', attending: `Yes, ${p.attending}`, declined: 'No' })[p.status];
 const lists = [
-  { id: 'A', title: 'A list', parties: parties.filter((p) => p.list === 'A') },
-  { id: 'B', title: 'B list (backfill order)', parties: parties.filter((p) => p.list === 'B') },
+  { id: 'A', title: 'A list', note: 'These guests get the first invitations.', parties: aParties },
+  { id: 'B', title: 'B list', note: 'In backfill order: when A-list guests say no, the first names here get the open seats.', parties: bParties },
 ];
 ---
 
@@ -60,10 +69,7 @@ const lists = [
           <div class="top">
             <h1>Guest list</h1>
             <div class="links">
-              <a href="/api/admin/guests">Download guest list (CSV)</a>
-              <a href="/wedding/admin/save-the-dates">Save the dates</a>
-              <a href="/api/admin/addresses">Download addresses (CSV)</a>
-              <a href="/api/rsvps">Download RSVP answers (CSV)</a>
+              <a class="button" href="/wedding/admin/save-the-dates">Send the save the dates</a>
               <form method="post" action="/api/admin">
                 <input type="hidden" name="action" value="logout" />
                 <button class="link" type="submit">Log out</button>
@@ -73,46 +79,88 @@ const lists = [
 
           {msg && <p class="card notice" role="status">{msg}</p>}
 
-          <section class="tiles">
-            <div class="tile"><span>{s.capacity}</span>Guest limit</div>
-            <div class="tile"><span>{s.held}</span>Seats held</div>
-            <div class={`tile ${s.open > 0 ? 'good' : s.open < 0 ? 'bad' : ''}`}><span>{s.open}</span>Open seats</div>
-            <div class="tile"><span>{s.attending}</span>Guests coming</div>
-            <div class="tile"><span>{s.awaiting}</span>Waiting for reply</div>
-            <div class="tile"><span>{s.declined}</span>Said no</div>
-            <div class="tile"><span>{aAddresses}<small> / {aParties.length}</small></span>A-list addresses</div>
-            <div class="tile"><span>{allAddresses}<small> / {parties.length}</small></span>All addresses</div>
-          </section>
-          <p class="muted small">
-            Seats held = all seats of invitations with no reply, plus the guests who said yes. Open seats = guest
-            limit minus seats held.
-          </p>
+          {editing && (
+            <section class="card edit" id="edit">
+              <h2>Change this invitation</h2>
+              <form method="post" action="/api/admin" class="edit-form">
+                <input type="hidden" name="action" value="edit" />
+                <input type="hidden" name="code" value={editing.code} />
+                <label class="wide-field">Names <input name="name" value={editing.name} required maxlength="200" /></label>
+                <label>Email <input name="email" type="email" value={editing.email} /></label>
+                <label>Phone <input name="phone" type="tel" value={editing.phone ?? ''} /></label>
+                <label>List
+                  <select name="list">
+                    <option value="A" selected={editing.list === 'A'}>A</option>
+                    <option value="B" selected={editing.list === 'B'}>B</option>
+                  </select>
+                </label>
+                <label>Seats <input name="seats" type="number" min="1" max="20" value={editing.seats} required /></label>
+                <div class="edit-actions">
+                  <button class="button" type="submit">Save changes</button>
+                  <a href="/wedding/admin">Cancel</a>
+                </div>
+              </form>
+              <p class="muted small">The links of this invitation and its address do not change.</p>
+            </section>
+          )}
 
           <section class="card">
-            <h2>Save the dates</h2>
-            <p>
-              Send each invitation a text or an email with its own link to the address form. Open
-              <a href="/wedding/admin/save-the-dates"><strong>Send the save the dates</strong></a> on your phone, then tap
-              Text or Email for each guest. When a guest sends the address, it shows in the Address column below: this is
-              their first reply. The general link for anybody is{' '}
-              <a href="/wedding/address">{Astro.url.origin}/wedding/address</a>{' '}
-              <button type="button" class="link copy" data-copy={`${Astro.url.origin}/wedding/address`}>Copy link</button>.
-              A guest who is not on the list can add their name there, and you check it here.
-              When you have the addresses, download them as a CSV for envelopes or a mail merge.
-            </p>
-            {aParties.length - aAddresses > 0 && (
-              <p class="muted small">
-                No address yet from {aParties.length - aAddresses} A-list {aParties.length - aAddresses === 1 ? 'invitation' : 'invitations'}.
-              </p>
-            )}
+            <h2>Steps</h2>
+            <ol class="steps">
+              <li>
+                <div>
+                  <h3>1. Add your guests</h3>
+                  <p>
+                    A list: {count(aParties.length, 'invitation')}, {count(seatsOf(aParties), 'seat')}.
+                    B list: {count(bParties.length, 'invitation')}, {count(seatsOf(bParties), 'seat')}.{' '}
+                    <a href="#add">Add guests</a>
+                  </p>
+                </div>
+                <p class="stat"><span>{parties.length}</span>invitations</p>
+              </li>
+              <li>
+                <div>
+                  <h3>2. Send the save the dates</h3>
+                  <p>
+                    On your phone, open <a href="/wedding/admin/save-the-dates">the send page</a> and tap Text or Email
+                    for each guest. The website sends nothing by itself.
+                    {noContact > 0 && <> {count(noContact, 'invitation has', 'invitations have')} no email or phone yet.</>}
+                  </p>
+                </div>
+                <p class="stat"><span>{stdSent}<small> / {parties.length}</small></span>sent</p>
+              </li>
+              <li>
+                <div>
+                  <h3>3. Collect the addresses</h3>
+                  <p>
+                    Each guest opens their link and types the mailing address. For a group chat, use the general link{' '}
+                    <a href="/wedding/address">{generalLink}</a>{' '}
+                    <button type="button" class="link copy" data-copy={generalLink}>Copy link</button>.
+                    A guest who is not on the list can add their name there.
+                    {toCheck.length > 0 && <> <a href="#check"><strong>{count(toCheck.length, 'new name')} to check.</strong></a></>}
+                  </p>
+                </div>
+                <p class="stat"><span>{allAddresses}<small> / {parties.length}</small></span>addresses</p>
+              </li>
+              <li>
+                <div>
+                  <h3>4. Later: mail the invitations and open the RSVP</h3>
+                  <p>
+                    A guest can reply on the RSVP page only after you mark their invitation as sent, in the lists below.
+                    Do not do this for the save the dates.
+                  </p>
+                </div>
+                <p class="stat"><span>{invited}<small> / {parties.length}</small></span>invitations sent</p>
+              </li>
+            </ol>
           </section>
 
           {toCheck.length > 0 && (
-            <section class="card check-new">
+            <section class="card check-new" id="check">
               <h2>Names that guests added <small class="muted">{toCheck.length} to check</small></h2>
               <p class="muted small">
-                These people did not find their name on the address form, and added it. They are on the B list as
-                "not invited", so they hold no seats. Set the list and the seats and keep each one, or delete it.
+                These people did not find their name on the address form, and added it. They are on the B list with
+                no invitation, so they hold no seats. Set the list and the seats and keep each one, or delete it.
               </p>
               <ul class="new-names">
                 {toCheck.map((p) => (
@@ -140,48 +188,14 @@ const lists = [
             </section>
           )}
 
-          <section class="card">
-            <h2>Invite next</h2>
-            {s.aNotInvited > 0 && (
-              <p>
-                {s.aNotInvited} A-list {s.aNotInvited === 1 ? 'invitation is' : 'invitations are'} not sent yet.
-                Send the A list first. Then mark those invitations as sent in the A list below.
-              </p>
-            )}
-            {s.aNotInvited === 0 && s.open <= 0 && <p>There are no open seats now.</p>}
-            {s.aNotInvited === 0 && s.open > 0 && next.length === 0 && (
-              <p>There are {s.open} open seats, but no B-list invitation fits. Add more people to the B list.</p>
-            )}
-            {next.length > 0 && (
-              <form method="post" action="/api/admin">
-                <input type="hidden" name="action" value="invite" />
-                <p>
-                  There {s.open === 1 ? 'is 1 open seat' : `are ${s.open} open seats`}. These B-list invitations fit.
-                  Send each guest the invitation link, then click the button.
-                </p>
-                <ul class="next">
-                  {next.map((p) => (
-                    <li>
-                      <label class="check">
-                        <input type="checkbox" name="code" value={p.code} checked />
-                        {p.name} ({p.seats})
-                      </label>
-                      <button type="button" class="link copy" data-copy={link(p)}>Copy link</button>
-                    </li>
-                  ))}
-                </ul>
-                <button class="button" type="submit">Mark selected as sent</button>
-              </form>
-            )}
-          </section>
-
           {lists.map((l) => (
-            <section class="card">
+            <section class="card" id={`list-${l.id}`}>
               <h2>
-                {l.title} <small class="muted">{l.parties.length} invitations, {l.parties.reduce((n, p) => n + p.seats, 0)} seats</small>
+                {l.title} <small class="muted">{count(l.parties.length, 'invitation')}, {count(seatsOf(l.parties), 'seat')}</small>
               </h2>
+              <p class="muted small">{l.note}</p>
               {l.parties.length === 0 ? (
-                <p class="muted">Nobody is on this list yet. Add guests below.</p>
+                <p class="muted">Nobody is on this list yet. <a href="#add">Add guests</a>.</p>
               ) : (
                 <form method="post" action="/api/admin" id={`bulk-${l.id}`}>
                   <input type="hidden" name="action" value="invite" />
@@ -189,14 +203,14 @@ const lists = [
                     <table>
                       <thead>
                         <tr>
-                          <th></th>
+                          <th><span class="sr">Select</span></th>
                           <th>Name</th>
                           <th>Seats</th>
-                          <th>Status</th>
+                          <th>Save the date</th>
                           <th>Address</th>
-                          <th>Invitation</th>
-                          <th>Change reply</th>
-                          <th></th>
+                          <th>Invitation and RSVP</th>
+                          <th>Change the reply</th>
+                          <th><span class="sr">Change or delete</span></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -210,22 +224,23 @@ const lists = [
                             <td>
                               {p.name}
                               {p.addedByGuest && <span class="muted small"> (added by guest)</span>}
-                              {(p.email || p.phone) && <div class="muted small">{[p.email, p.phone].filter(Boolean).join(' · ')}</div>}
+                              <div class="muted small">{[p.email, p.phone].filter(Boolean).join(' · ') || 'No email or phone'}</div>
                             </td>
                             <td>{p.seats}{seatsHeld(p) !== p.seats && p.status !== 'not_invited' && <span class="muted"> ({seatsHeld(p)} held)</span>}</td>
-                            <td>{statusText(p)}</td>
+                            <td class="nowrap">{p.stdSentAt ? <span class="have">Sent {fmt(p.stdSentAt)}</span> : <span class="muted">Not sent</span>}</td>
                             <td>
                               {addresses.has(p.code) ? <span class="have">Received</span> : <span class="muted">None</span>}{' '}
                               <button type="button" class="link copy" data-copy={addressLink(p)}>Copy link</button>
                               {addresses.has(p.code) && <div class="muted small addr">{oneLine(addresses.get(p.code)!)}</div>}
                             </td>
                             <td class="nowrap">
-                              <code>{p.code}</code>{' '}
-                              <button type="button" class="link copy" data-copy={link(p)}>Copy link</button>
+                              <span class="status">{statusText(p)}</span>
+                              <div class="muted small"><code>{p.code}</code>{' '}<button type="button" class="link copy" data-copy={link(p)}>Copy link</button></div>
                             </td>
                             <td class="nowrap">
                               <select name="reply" form={`reply-${p.code}`} aria-label={`Reply for ${p.name}`}>
-                                <option value="waiting" selected={p.status === 'invited' || p.status === 'not_invited'}>No reply</option>
+                                <option value="not_invited" selected={p.status === 'not_invited'}>Not sent</option>
+                                <option value="waiting" selected={p.status === 'invited'}>Sent, no reply</option>
                                 <option value="0" selected={p.status === 'declined'}>No</option>
                                 {Array.from({ length: p.seats }, (_, i) => (
                                   <option value={i + 1} selected={p.status === 'attending' && p.attending === i + 1}>Yes, {i + 1}</option>
@@ -233,7 +248,8 @@ const lists = [
                               </select>
                               <button class="link" form={`reply-${p.code}`} type="submit">Save</button>
                             </td>
-                            <td>
+                            <td class="nowrap">
+                              <a class="link" href={`/wedding/admin?edit=${p.code}#edit`}>Change</a>{' '}
                               <button class="link danger" form={`delete-${p.code}`} type="submit">Delete</button>
                             </td>
                           </tr>
@@ -242,12 +258,69 @@ const lists = [
                     </table>
                   </div>
                   {l.parties.some((p) => p.status === 'not_invited') && (
-                    <button class="button" type="submit">Mark selected as sent</button>
+                    <div class="bulk">
+                      <button class="button ghost" type="submit">Mark the selected invitations as sent</button>
+                      <span class="muted small">Step 4 only: it opens the RSVP page for these guests. It is not for the save the dates.</span>
+                    </div>
                   )}
                 </form>
               )}
             </section>
           ))}
+
+          <section class="card">
+            <h2>RSVP numbers</h2>
+            <div class="tiles">
+              <div class="tile"><span>{s.capacity}</span>Guest limit</div>
+              <div class="tile"><span>{s.held}</span>Seats held</div>
+              <div class={`tile ${s.open > 0 ? 'good' : s.open < 0 ? 'bad' : ''}`}><span>{s.open}</span>Open seats</div>
+              <div class="tile"><span>{s.attending}</span>Guests coming</div>
+              <div class="tile"><span>{s.awaiting}</span>Waiting for reply</div>
+              <div class="tile"><span>{s.declined}</span>Said no</div>
+            </div>
+            <p class="muted small">
+              Seats held = all seats of invitations that are sent with no reply, plus the guests who said yes.
+              Open seats = guest limit minus seats held.
+            </p>
+            <form method="post" action="/api/admin" class="inline limit">
+              <input type="hidden" name="action" value="settings" />
+              <label>
+                Guest limit: the most guests you can have
+                <input name="capacity" type="number" min="1" value={s.capacity} required />
+              </label>
+              <button class="button ghost" type="submit">Save</button>
+            </form>
+            {invited > 0 && s.aNotInvited === 0 && (
+              <div class="backfill">
+                <h3>Invite next from the B list</h3>
+                {s.open <= 0 && <p>There are no open seats now.</p>}
+                {s.open > 0 && next.length === 0 && (
+                  <p>There {s.open === 1 ? 'is 1 open seat' : `are ${s.open} open seats`}, but no B-list invitation fits.</p>
+                )}
+                {next.length > 0 && (
+                  <form method="post" action="/api/admin">
+                    <input type="hidden" name="action" value="invite" />
+                    <p>
+                      There {s.open === 1 ? 'is 1 open seat' : `are ${s.open} open seats`}. These B-list invitations fit.
+                      Send each guest the invitation link, then click the button.
+                    </p>
+                    <ul class="next">
+                      {next.map((p) => (
+                        <li>
+                          <label class="check">
+                            <input type="checkbox" name="code" value={p.code} checked />
+                            {p.name} ({p.seats})
+                          </label>
+                          <button type="button" class="link copy" data-copy={link(p)}>Copy link</button>
+                        </li>
+                      ))}
+                    </ul>
+                    <button class="button ghost" type="submit">Mark the selected invitations as sent</button>
+                  </form>
+                )}
+              </div>
+            )}
+          </section>
 
           {parties.map((p) => (
             <>
@@ -255,40 +328,45 @@ const lists = [
                 <input type="hidden" name="action" value="reply" />
                 <input type="hidden" name="code" value={p.code} />
               </form>
-              <form id={`delete-${p.code}`} method="post" action="/api/admin" hidden data-confirm={`Delete the invitation for ${p.name}?`}>
+              <form id={`delete-${p.code}`} method="post" action="/api/admin" hidden data-confirm={`Delete the invitation for ${p.name}?${addresses.has(p.code) ? ' This guest sent an address.' : ''}`}>
                 <input type="hidden" name="action" value="delete" />
                 <input type="hidden" name="code" value={p.code} />
               </form>
             </>
           ))}
 
-          <section class="card">
+          <section class="card" id="add">
             <h2>Add guests</h2>
             <form method="post" action="/api/admin">
               <input type="hidden" name="action" value="import" />
               <label>
-                One invitation on each line: name, email, list (A or B), seats, phone
-                <textarea name="lines" rows="6" required placeholder={'John and Jane Smith, jane@example.com, A, 2, (303) 555-0100\n"Lee, Sam", , B, 1'}></textarea>
+                One invitation on each line: names, email, list (A or B), seats, phone
+                <textarea name="lines" rows="6" required placeholder={'John Smith and Jane Smith, jane@example.com, A, 2, (303) 555-0100\n"Lee, Sam", , B, 1'}></textarea>
               </label>
-              <p class="muted small">
-                You can paste rows from a spreadsheet. The email and phone can be empty. Put a name with a comma in double quotes.
-                The B list order is the order that you add people. Guests find their invitation by last name, so
-                put the last name of each person in the name (for example: John Smith and Jane Lee).
-              </p>
+              <label class="mini default-list">
+                A line with no list goes on the
+                <select name="defaultList">
+                  <option value="A" selected>A list</option>
+                  <option value="B">B list</option>
+                </select>
+              </label>
+              <ul class="muted small hints">
+                <li>You can paste rows from a spreadsheet, with the columns in this order.</li>
+                <li>Only the names are necessary. A line with no seats gets 1 seat.</li>
+                <li>Guests find their name by last name. Put the last name of each person in the names (for example: John Smith and Jane Lee).</li>
+                <li>Put names that contain a comma in double quotes. A name that is on the list already is not added again.</li>
+              </ul>
               <button class="button" type="submit">Add guests</button>
             </form>
           </section>
 
           <section class="card">
-            <h2>Guest limit</h2>
-            <form method="post" action="/api/admin" class="inline">
-              <input type="hidden" name="action" value="settings" />
-              <label>
-                Most guests you can have
-                <input name="capacity" type="number" min="1" value={s.capacity} required />
-              </label>
-              <button class="button" type="submit">Save</button>
-            </form>
+            <h2>Downloads</h2>
+            <ul class="downloads">
+              <li><a href="/api/admin/guests">Guest list (CSV)</a> <span class="muted small">All invitations, with contact, links, status and address.</span></li>
+              <li><a href="/api/admin/addresses">Addresses (CSV)</a> <span class="muted small">Only the invitations with an address, for envelopes or a mail merge.</span></li>
+              <li><a href="/api/rsvps">RSVP answers (CSV)</a> <span class="muted small">What the guests typed on the RSVP form.</span></li>
+            </ul>
           </section>
         </>
       )
@@ -298,32 +376,68 @@ const lists = [
 
 <style>
   .admin { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+  .admin h1 { font-size: clamp(2.4rem, 6vw, 4rem); margin: 0; }
+  .admin .card { margin-bottom: 16px; }
+  .admin h2 { margin-top: 0; }
+  .admin h3 { font-family: var(--sans); font-size: 1rem; font-weight: 600; margin: 0 0 4px; }
   .login { max-width: 420px; margin: 40px auto; display: grid; gap: 16px; }
-  .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px; }
-  .links { display: flex; flex-wrap: wrap; gap: 18px; align-items: baseline; font-size: 0.95rem; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 8px; }
-  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; color: var(--muted); font-size: 0.9rem; }
-  .tile span { display: block; font-family: var(--display); font-weight: 300; font-size: 2.2rem; color: var(--text); line-height: 1.1; }
-  .tile span small { font-size: 1rem; color: var(--muted); }
+  .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 24px; margin-bottom: 24px; }
+  .links { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 0.95rem; }
+  .small { font-size: 0.85rem; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  h2 small { font-family: var(--sans); font-size: 0.9rem; }
+
+  /* The steps: text at the left, one number at the right. */
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: grid; grid-template-columns: 1fr 150px; gap: 8px 32px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }
+  .steps li:first-child { border-top: 0; padding-top: 0; }
+  .steps li:last-child { padding-bottom: 0; }
+  .steps p { margin: 0; max-width: 72ch; overflow-wrap: anywhere; }
+  .stat { color: var(--muted); font-size: 0.85rem; }
+  .stat span { display: block; font-family: var(--display); font-size: 2rem; line-height: 1.1; color: var(--text); }
+  .stat span small { font-size: 1rem; color: var(--muted); }
+  @media (max-width: 640px) {
+    .steps li { grid-template-columns: 1fr; }
+    .stat span { display: inline; font-size: 1.5rem; margin-right: 6px; }
+  }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-bottom: 8px; }
+  .tile { border: 1px solid var(--line); padding: 14px 16px; color: var(--muted); font-size: 0.9rem; }
+  .tile span { display: block; font-family: var(--display); font-size: 2rem; color: var(--text); line-height: 1.1; }
   .tile.good span { color: var(--accent); }
   .tile.bad span { color: #a3402c; }
-  .small { font-size: 0.85rem; }
-  h2 small { font-family: var(--sans); font-size: 0.9rem; }
+  .limit { margin-top: 20px; }
+  .backfill { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+
   label { display: grid; gap: 6px; font-weight: 600; font-size: 0.95rem; }
   .check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
   input:not([type='checkbox']), textarea, select {
-    font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+    font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--bg); color: var(--text);
   }
   textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 0.9rem; }
   .inline { display: flex; gap: 16px; align-items: end; flex-wrap: wrap; }
-  .table-wrap { overflow-x: auto; margin-bottom: 16px; }
+  .hints { margin: 12px 0 16px; padding-left: 18px; display: grid; gap: 4px; }
+  .button.ghost { background: none; color: var(--text); border: 1px solid var(--text); }
+  .bulk { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+
+  .edit { border-color: var(--accent); }
+  .edit-form { display: grid; grid-template-columns: 2fr 1.4fr 1fr 80px 90px; gap: 14px; align-items: end; margin-bottom: 12px; }
+  .edit-form input, .edit-form select { width: 100%; }
+  .edit-actions { grid-column: 1 / -1; display: flex; gap: 20px; align-items: center; }
+  @media (max-width: 800px) {
+    .edit-form { grid-template-columns: 1fr 1fr; }
+    .wide-field { grid-column: 1 / -1; }
+  }
+
+  .table-wrap { position: relative; overflow-x: auto; margin-bottom: 16px; }
   table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-weight: 600; color: var(--muted); font-size: 0.85rem; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+  td:nth-child(2) { min-width: 180px; }
   tr.declined td { color: var(--muted); }
-  tr.attending td:nth-child(4), .have { color: var(--accent); font-weight: 600; }
+  tr.attending .status, .have { color: var(--accent); font-weight: 600; }
   .nowrap { white-space: nowrap; }
-  code { font-size: 0.9rem; letter-spacing: 0.05em; }
+  code { font-size: 0.85rem; letter-spacing: 0.05em; }
   .link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-dark); text-decoration: underline; cursor: pointer; }
   .danger { color: #a3402c; }
   .next { list-style: none; padding: 0; display: grid; gap: 8px; }
@@ -332,14 +446,18 @@ const lists = [
   .new-names li { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
   .mini { display: flex; align-items: center; gap: 6px; font-weight: 400; }
   .mini input { width: 4.5em; }
+  .default-list { margin-top: 12px; flex-wrap: wrap; }
   .check-new { border-color: var(--accent); }
   .addr { max-width: 26ch; }
+  .downloads { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .downloads span { margin-left: 8px; }
   .notice { border-color: var(--accent); }
   .error { color: #8a3a28; margin: 0; }
 </style>
 
 <script>
   document.querySelectorAll<HTMLButtonElement>('.copy').forEach((btn) => {
+    const label = btn.textContent;
     btn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(btn.dataset.copy ?? '');
@@ -347,7 +465,7 @@ const lists = [
       } catch {
         window.prompt('Copy this link:', btn.dataset.copy ?? '');
       }
-      setTimeout(() => (btn.textContent = 'Copy link'), 1500);
+      setTimeout(() => (btn.textContent = label), 1500);
     });
   });
   document.querySelectorAll<HTMLFormElement>('form[data-confirm]').forEach((form) => {
