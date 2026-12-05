@@ -15,6 +15,7 @@ import {
   normalizeName,
   parseGuestLines,
   renameGroup,
+  reorderGroups,
   reviewParty,
   saveSettings,
   setContact,
@@ -195,6 +196,10 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
       const from = text('from', 40);
       const { name, count } = await renameGroup(from, text('to', 40));
       return name ? done(`The group ${from} is now ${name} (${count} ${count === 1 ? 'invitation' : 'invitations'}).`) : fail('Type a new name for the group.');
+    }
+    case 'group-order': {
+      const order = await reorderGroups(form.getAll('group').map((g) => String(g).slice(0, 40)));
+      return order ? done(`The order of the groups is now: ${order.join(', ')}.`) : fail('The order of the groups did not change.');
     }
     case 'group-delete': {
       const name = text('group', 40);

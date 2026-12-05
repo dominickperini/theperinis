@@ -31,7 +31,8 @@ export interface Party {
 
 export interface Settings {
   capacity: number; // Total number of guests the venue and budget allow
-  groups?: string[]; // The names of the guest groups, in the order that we made them
+  groups?: string[]; // The names of the guest groups, in the order that we show them
+  groupColors?: Record<string, number>; // The colour number of each group, so a group keeps its colour when the order changes
 }
 
 const PARTIES = 'parties';
@@ -236,6 +237,39 @@ export function groupNames(settings: Settings, parties: Party[]): string[] {
   return out;
 }
 
+/** The colour number of a group: the stored one, or its place in the order (groups from before we stored colours). */
+export function groupColor(settings: Settings, groups: string[], name: string): number {
+  return settings.groupColors?.[name] ?? Math.max(0, groups.indexOf(name));
+}
+
+export const GROUP_COLORS = 8;
+
+/** A colour number for a new group: the first one that no group has. */
+function freeColor(colors: Record<string, number>, count: number): number {
+  const used = new Set(Object.values(colors).map((n) => n % GROUP_COLORS));
+  for (let i = 0; i < GROUP_COLORS; i += 1) if (!used.has(i)) return i;
+  return count % GROUP_COLORS;
+}
+
+/**
+ * Change the order of the groups. `names` is the new order; a group that is not in it stays, after the others.
+ * Each group keeps its colour. Gives the new order, or null if nothing changed.
+ */
+export async function reorderGroups(names: string[]): Promise<string[] | null> {
+  const settings = await getSettings();
+  const groups = groupNames(settings, await listAllParties());
+  const order: string[] = [];
+  for (const n of names) {
+    const have = groups.find((g) => sameGroup(g, cleanGroup(n)));
+    if (have && !order.includes(have)) order.push(have);
+  }
+  for (const g of groups) if (!order.includes(g)) order.push(g);
+  if (order.every((g, i) => g === groups[i]) && order.length === (settings.groups ?? []).length) return null;
+  const groupColors = Object.fromEntries(groups.map((g) => [g, groupColor(settings, groups, g)]));
+  await saveSettings({ ...settings, groups: order, groupColors });
+  return order;
+}
+
 /** Makes a group if it is not there. Gives the name as it is stored ("family" finds "Family"). */
 export async function addGroup(name: string): Promise<string | null> {
   const clean = cleanGroup(name);
@@ -244,8 +278,14 @@ export async function addGroup(name: string): Promise<string | null> {
   const groups = groupNames(settings, await listAllParties());
   const have = groups.find((g) => sameGroup(g, clean));
   if (have && settings.groups?.includes(have)) return have;
-  await saveSettings({ ...settings, groups: have ? [...(settings.groups ?? []), have] : [...groups, clean] });
-  return have ?? clean;
+  const stored = have ?? clean;
+  const next: Settings = { ...settings, groups: have ? [...(settings.groups ?? []), have] : [...groups, clean] };
+  // Colours are stored only after the first change of the order. Then a new group gets a colour that is free.
+  if (settings.groupColors && settings.groupColors[stored] === undefined) {
+    next.groupColors = { ...settings.groupColors, [stored]: have ? groupColor(settings, groups, have) : freeColor(settings.groupColors, groups.length) };
+  }
+  await saveSettings(next);
+  return stored;
 }
 
 /** Put parties in a group. An empty name takes them out of their group. Gives the parties that changed. */
@@ -276,7 +316,15 @@ export async function renameGroup(from: string, to: string): Promise<{ name?: st
     if (!groups.some((x) => sameGroup(x, n))) groups.push(n);
   }
   if (!groups.some((x) => sameGroup(x, name))) groups.push(name);
-  await saveSettings({ ...settings, groups });
+  // The colour goes with the group to its new name. If the two groups become one, the colour of that one stays.
+  let groupColors = settings.groupColors;
+  if (groupColors) {
+    const before = groupNames(settings, all);
+    const old = before.find((g) => sameGroup(g, from));
+    const { [old ?? from]: color, ...rest } = groupColors;
+    groupColors = rest[name] === undefined ? { ...rest, [name]: color ?? (old ? groupColor(settings, before, old) : freeColor(rest, before.length)) } : rest;
+  }
+  await saveSettings({ ...settings, groups, ...(groupColors ? { groupColors } : {}) });
   return { name, count: Object.keys(items).length };
 }
 
@@ -286,7 +334,8 @@ export async function deleteGroup(name: string): Promise<number> {
   const items: Record<string, Party> = {};
   for (const p of await listAllParties()) if (p.group && sameGroup(p.group, name)) items[p.code] = { ...p, group: undefined };
   await setItems(PARTIES, items);
-  await saveSettings({ ...settings, groups: (settings.groups ?? []).filter((g) => !sameGroup(g, name)) });
+  const groupColors = settings.groupColors && Object.fromEntries(Object.entries(settings.groupColors).filter(([g]) => !sameGroup(g, name)));
+  await saveSettings({ ...settings, groups: (settings.groups ?? []).filter((g) => !sameGroup(g, name)), ...(groupColors ? { groupColors } : {}) });
   return Object.keys(items).length;
 }
 
