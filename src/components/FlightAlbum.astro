@@ -116,6 +116,16 @@ const data = gallery.map((m) => {
     100% { opacity: 0; transform: scale(1.8); }
   }
   @media (max-width: 819px) { .board { top: 60px; } }
+
+  /* Fast scroll ("skim"): a photo comes in smaller and at once, with no wait.
+     When the scroll is slow again, each small photo grows to its full size. */
+  .flight :global(.photo .frame) { transform-origin: center bottom; transition: transform 0.8s var(--glide); }
+  /* No frame color while small: it shows as a thin line at the edge of the panels. */
+  .flight :global(.photo.skim .frame) { transform: scale(0.8); transition-duration: 0s; background: none; }
+  :global(.js) .flight :global(.photo.reveal.skim .frame::before),
+  :global(.js) .flight :global(.photo.reveal.skim .frame::after) { transition-duration: 0.22s; transition-delay: 0s; left: -2px; right: -2px; }
+  :global(.js) .flight :global(.photo.reveal.skim .frame > *) { transition-duration: 0.3s; transition-delay: 0s; }
+  :global(.js) .flight :global(.photo.reveal.skim figcaption) { transition-duration: 0.2s; transition-delay: 0.08s; }
   @media (prefers-reduced-motion: reduce) {
     .plane, .body { transition: none; }
     .plane.landed::after { animation: none; }
@@ -170,6 +180,52 @@ const data = gallery.map((m) => {
       plane.classList.add('on');
       cur = { x, y };
     };
+
+    // Scroll speed. Fast = more than two screen heights each second. In fast
+    // mode a photo comes in small and at once ("skim"), and a short distance
+    // before it is on the screen. Slow again: the small photos grow back.
+    if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      let fast = false;
+      let speed = 0; // screen heights each second, smoothed
+      let lastY = window.scrollY;
+      let lastT = performance.now();
+      let rest = 0;
+      const done = new WeakSet<Element>();
+      const calm = () => {
+        fast = false;
+        speed = 0;
+        root.querySelectorAll('.photo.skim').forEach((p) => p.classList.remove('skim'));
+      };
+      window.addEventListener(
+        'scroll',
+        () => {
+          const now = performance.now();
+          const dt = Math.max(now - lastT, 8);
+          const v = (Math.abs(window.scrollY - lastY) / dt / window.innerHeight) * 1000;
+          lastY = window.scrollY;
+          lastT = now;
+          // After a pause, start from zero: one large step is not a fast scroll.
+          speed = dt > 120 ? 0 : speed * 0.7 + v * 0.3;
+          if (!fast && speed > 2) fast = true;
+          else if (fast && speed < 0.7) calm();
+          clearTimeout(rest);
+          rest = window.setTimeout(calm, 200);
+        },
+        { passive: true },
+      );
+      const skim = (early: boolean) => (entries: IntersectionObserverEntry[], io: IntersectionObserver) => {
+        for (const e of entries) {
+          if (!e.isIntersecting || done.has(e.target)) continue;
+          if (early && !fast) continue; // Slow scroll: the usual reveal at the usual place.
+          done.add(e.target);
+          io.unobserve(e.target);
+          if (fast) e.target.classList.add('skim', 'in');
+        }
+      };
+      const near = new IntersectionObserver(skim(true), { rootMargin: '0px 0px 30% 0px' });
+      const edge = new IntersectionObserver(skim(false), { rootMargin: '0px 0px -4% 0px' });
+      photos.forEach((p) => { near.observe(p); edge.observe(p); });
+    }
 
     // Point at a photo: fly there.
     let hovering = false;
