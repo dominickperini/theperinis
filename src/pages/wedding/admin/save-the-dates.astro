@@ -6,7 +6,7 @@ import Layout from '../../../layouts/Layout.astro';
 import { isAdmin } from '../../../lib/auth';
 import { listParties, type Party } from '../../../lib/guests';
 import { listAddresses } from '../../../lib/addresses';
-import { addressLink, emailMessage, mailtoHref, smsHref, subject, textMessage } from '../../../lib/savethedate';
+import { addressLink, emailMessage, groupMessage, mailtoHref, smsHref, subject, textMessage } from '../../../lib/savethedate';
 
 export const prerender = false;
 Astro.response.headers.set('Cache-Control', 'no-store');
@@ -58,6 +58,11 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
         <li>The row is marked as sent. Each guest gets a personal link, so their name is already selected on the form.</li>
       </ol>
       <p class="muted small">The website sends nothing by itself. Nothing goes to a guest until you tap send in your own app.</p>
+      <p class="small">
+        For a group chat, use one message with the general link. Each guest finds their own name on the form, and a
+        guest who is not on the list can add their name.{' '}
+        <button type="button" class="link copy" data-copy={groupMessage(Astro.url.origin)}>Copy the group message</button>
+      </p>
       <details>
         <summary>See the message</summary>
         <p class="label">Text message</p>
