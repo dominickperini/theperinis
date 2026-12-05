@@ -83,7 +83,18 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
         list: String(form.get('list') ?? ''),
         seats: Number.parseInt(String(form.get('seats') ?? ''), 10),
       });
-      return done(party ? `Saved the changes for ${party.name}.` : (error ?? 'Nothing changed.'));
+      if (!party) return done(error ?? 'Nothing changed.');
+      // The same form can change the invitation state or the reply.
+      const value = form.get('reply');
+      const now = party.status === 'not_invited' ? 'not_invited' : party.status === 'invited' ? 'waiting' : party.status === 'declined' ? '0' : String(party.attending);
+      if (typeof value === 'string' && value !== '' && value !== now) {
+        if (value === 'not_invited') await setNotInvited(party.code);
+        else if (value === 'waiting') {
+          if (party.status === 'not_invited') await markInvited([party.code]);
+          else await setReply(party.code, null);
+        } else await setReply(party.code, Math.max(0, Number.parseInt(value, 10) || 0));
+      }
+      return done(`Saved the changes for ${party.name}.`);
     }
     case 'contact': {
       const party = await setContact(String(form.get('code') ?? ''), String(form.get('email') ?? ''), String(form.get('phone') ?? ''));
