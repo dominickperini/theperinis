@@ -64,14 +64,8 @@ const dateSub = rest.length ? weekday : '';
     </div>
   </section>
 
-  <section class="notes" id="story" aria-labelledby="photos-title">
-    <header class="wide">
-      <div class="notes-head ruled reveal">
-        <p class="label">§ 01</p>
-        <h2 id="photos-title">Our story</h2>
-        <p class="lead">Point at a photo, and the plane flies to where we took it.</p>
-      </div>
-    </header>
+  <!-- The map and the photos come directly after the card: no heading row. -->
+  <section class="notes" id="story" aria-label="Our story in photos">
     <div class="bleed"><FlightAlbum /></div>
   </section>
 
@@ -153,19 +147,7 @@ const dateSub = rest.length ? weekday : '';
 
   /* ---------- Story and photos ---------- */
   .notes { padding-bottom: clamp(72px, 10vw, 140px); }
-  .notes-head {
-    display: grid;
-    gap: 8px 32px;
-    border-top: 1px solid var(--text);
-    padding-top: 18px;
-    margin-bottom: clamp(32px, 5vw, 64px);
-  }
-  .notes-head h2 { margin: 0; }
   .bleed { max-width: 1600px; margin: 0 auto; padding: 0 var(--gutter); }
-  .lead { font-size: 1.15rem; line-height: 1.45; color: var(--muted); margin: 0; max-width: 28ch; }
-  @media (min-width: 900px) {
-    .notes-head { grid-template-columns: 2fr 6fr 4fr; align-items: baseline; }
-  }
 
 
 </style>
