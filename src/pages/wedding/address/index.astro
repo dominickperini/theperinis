@@ -69,7 +69,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
        The card, the facts and the question with its answer box are all on the first screen:
        a guest must not scroll to see what to do. -->
   <section class="std wide" aria-labelledby="std-title">
-    <Photo media={saveTheDate} eager ratio="1305 / 1975" class="std-photo" sizes="(min-width: 860px) 36vw, 45vw" />
+    <Photo media={saveTheDate} eager ratio="1303 / 1963" class="std-photo" sizes="(min-width: 860px) 36vw, 45vw" />
     <div class="std-words">
       <p class="eyebrow" data-eyebrow>{party ? `For ${party.name}` : 'Save the date'}</p>
       <h1 id="std-title" class="std-names">
@@ -281,7 +281,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     }
     /* The card is as tall as the screen permits, and it stays in view while the guest fills in the form. */
     .std :global(.std-photo) {
-      width: min(38vw, 500px, calc((100svh - 150px) * 1305 / 1975));
+      width: min(38vw, 500px, calc((100svh - 150px) * 1303 / 1963));
       min-width: 260px;
       position: sticky;
       top: 84px;
