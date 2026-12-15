@@ -4,6 +4,7 @@ import { isAdmin } from '../../../lib/auth';
 import { GROUP_PALETTE, backfill, getSettings, groupColor, groupNames, linkedParties, listParties, stats, type Party, type Settings } from '../../../lib/guests';
 import { listRsvps } from '../../../lib/rsvp';
 import { listAddresses, type Address } from '../../../lib/addresses';
+import { listCannotCome, type CannotCome } from '../../../lib/cannotcome';
 import { recentChanges, type LogEntry } from '../../../lib/adminlog';
 import { wedding } from '../../../data/wedding';
 
@@ -26,6 +27,8 @@ let groups: string[] = [];
 let settings: Settings = { capacity: 0 };
 // What guests typed in "dietary needs" on the RSVP form, by invitation code.
 let rsvpDiet = new Map<string, string>();
+// Guests who told us on the address page that they cannot come that weekend, by invitation code.
+let cannotCome = new Map<string, CannotCome>();
 if (admin) {
   parties = await listParties();
   linked = await linkedParties();
@@ -34,6 +37,7 @@ if (admin) {
   groups = groupNames(settings, parties);
   rsvpDiet = new Map((await listRsvps()).filter((r) => r.code && r.dietary).map((r) => [r.code!, r.dietary]));
   addresses = new Map((await listAddresses()).map((a) => [a.code, a]));
+  cannotCome = new Map((await listCannotCome()).map((r) => [r.code, r]));
   s = stats(parties, settings);
   next = s.aNotInvited === 0 ? backfill(parties, s.open) : [];
 }
@@ -57,6 +61,9 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 const rsvpText = (p: Party) =>
   ({ not_invited: '', invited: 'Waiting', attending: `Yes · ${p.attending}`, declined: 'No' })[p.status];
 const membersOf = (p: Party) => linked.get(p.code) ?? [];
+// The "cannot come" answers for an invitation: its own, and those of the names that are linked into it.
+const awayOf = (p: Party) => [p, ...membersOf(p)].map((x) => cannotCome.get(x.code)).filter((r): r is CannotCome => !!r);
+const awayText = (r: CannotCome, p: Party) => `${r.party !== p.name ? `${r.party}: ` : ''}told us ${fmt(r.at)}${r.note ? `: "${r.note}"` : ''}`;
 // Each group has a colour. It keeps that colour when we change the order of the groups.
 const COLORS = GROUP_PALETTE;
 const colorOf = (group?: string) => (group ? COLORS[groupColor(settings, groups, group) % COLORS.length] : 'transparent');
@@ -178,6 +185,7 @@ const flags = (p: Party) =>
     p.plusOne && 'plus',
     membersOf(p).length > 0 && 'linked',
     dietOf(p) && 'diet',
+    awayOf(p).length > 0 && 'away',
   ].filter(Boolean).join(' ');
 const has = (flag: string) => parties.filter((p) => flags(p).split(' ').includes(flag)).length;
 const filters = [
@@ -187,7 +195,11 @@ const filters = [
   { id: 'plus', label: 'With a +1', n: has('plus') },
   { id: 'linked', label: 'Linked', n: has('linked') },
   { id: 'diet', label: 'Dietary needs', n: has('diet') },
+  { id: 'away', label: 'Cannot come', n: has('away') },
 ];
+// The early "no" answers. "To do" are the ones where the RSVP is not set to No yet.
+const awayParties = parties.filter((p) => awayOf(p).length > 0);
+const awayToDo = awayParties.filter((p) => p.status !== 'declined');
 const aToInvite = aParties.filter((p) => p.status === 'not_invited');
 const lists = [
   { id: 'A', title: 'A list', note: 'These guests get the first invitations.', parties: aParties },
@@ -268,6 +280,7 @@ const lists = [
                     <button type="button" class="link copy" data-copy={generalLink}>Copy link</button>.
                     A guest who is not on the list can add their name there.
                     {toCheck.length > 0 && <> <a href="#check"><strong>{count(toCheck.length, 'new name')} to check.</strong></a></>}
+                    {awayParties.length > 0 && <> <a href="#away"><strong>{count(awayParties.length, 'invitation says', 'invitations say')} "cannot come".</strong></a></>}
                   </p>
                 </div>
                 <p class="stat"><span>{allAddresses}<small> / {parties.length}</small></span>addresses</p>
@@ -312,6 +325,48 @@ const lists = [
                       <button class="link" type="submit">Keep</button>
                       <button class="link danger" form={`delete-${p.code}`} type="submit">Delete</button>
                     </form>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {awayParties.length > 0 && (
+            <section class:list={['card', 'away-card', awayToDo.length > 0 && 'to-do']} id="away">
+              <h2>
+                Guests who cannot come{' '}
+                <small class="muted">{count(awayParties.length, 'invitation')}, {count(seatsOf(awayParties), 'seat')}{awayToDo.length > 0 && <>, {awayToDo.length} to do</>}</small>
+              </h2>
+              <p class="muted small">
+                These guests told us on the address page that they cannot come that weekend. This changed nothing else:
+                you decide. <strong>Set the RSVP to No</strong> = the invitation holds no seats, and it is not in "Mark
+                all A-list invitations as sent". <strong>Remove</strong> = the answer is not correct. To invite other
+                people in their place, move names from the B list to the A list with <strong>→ A</strong>.
+              </p>
+              <ul class="new-names">
+                {awayParties.map((p) => (
+                  <li>
+                    <div>
+                      <strong>{p.name}</strong> <span class="muted small">{p.list} list · {count(p.seats, 'seat')}</span>
+                      {awayOf(p).map((r) => <div class="small away-note">{awayText(r, p)}</div>)}
+                    </div>
+                    <div class="inline away-actions">
+                      {p.status === 'declined' ? (
+                        <span class="have small">RSVP is set to No</span>
+                      ) : (
+                        <form method="post" action="/api/admin">
+                          <input type="hidden" name="action" value="reply" />
+                          <input type="hidden" name="code" value={p.code} />
+                          <input type="hidden" name="reply" value="0" />
+                          <button class="link" type="submit">Set the RSVP to No</button>
+                        </form>
+                      )}
+                      <form method="post" action="/api/admin" data-confirm={`Remove the answer "cannot come" for ${p.name}?`}>
+                        <input type="hidden" name="action" value="cannotcome-clear" />
+                        {awayOf(p).map((r) => <input type="hidden" name="code" value={r.code} />)}
+                        <button class="link danger" type="submit">Remove</button>
+                      </form>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -433,11 +488,13 @@ const lists = [
                           {p.plusOne && <span class="tag plus" title="One seat is for a guest that this person brings">+1</span>}
                           {membersOf(p).length > 0 && <span class="tag" title={`Linked: ${membersOf(p).map((m) => m.name).join('; ')}`}>Linked {membersOf(p).length + 1}</span>}
                           {p.group && <span class="tag group"><i class="dot" style={`background:${colorOf(p.group)}`}></i>{p.group}</span>}
+                          {awayOf(p).length > 0 && <span class="tag away" title="This guest told us on the address page that they cannot come that weekend">Cannot come</span>}
                           <span class="tag in-list">{p.list} list</span>
                           {changed.has(p.code) && <span class="tag new">Changed</span>}
                           {p.addedByGuest && <span class="muted small"> (added by guest)</span>}
                           <div class="muted small" data-focus="phone">{[p.email, p.phone].filter(Boolean).join(' · ') || 'No email or phone'}</div>
                           {dietOf(p) && <div class="small diet" data-focus="dietary">Diet: {dietOf(p)}</div>}
+                          {awayOf(p).map((r) => <div class="small away-note">Cannot come that weekend ({awayText(r, p)})</div>)}
                         </td>
                         <td data-label="Seats" data-focus="seats">{p.seats}</td>
                         <td data-label="Save the date" class:list={[!p.stdSentAt && 'empty']}>{p.stdSentAt ? <span class="have">Sent {fmt(p.stdSentAt)}</span> : <span class="none">—</span>}</td>
@@ -702,7 +759,7 @@ const lists = [
           <section class="card">
             <h2>Downloads</h2>
             <ul class="downloads">
-              <li><a href="/api/admin/guests">Guest list (CSV)</a> <span class="muted small">All invitations, with contact, links, status and address.</span></li>
+              <li><a href="/api/admin/guests">Guest list (CSV)</a> <span class="muted small">All invitations, with contact, links, status and address. The last columns show who told us "cannot come".</span></li>
               <li><a href="/api/admin/addresses">Addresses (CSV)</a> <span class="muted small">Only the invitations with an address, for envelopes or a mail merge.</span></li>
               <li><a href="/api/rsvps">RSVP answers (CSV)</a> <span class="muted small">What the guests typed on the RSVP form.</span></li>
             </ul>
@@ -989,6 +1046,12 @@ const lists = [
   .mini select { width: auto; }
   .default-list { margin-top: 12px; flex-wrap: wrap; }
   .check-new { border-color: var(--accent); }
+  /* Guests who told us that they cannot come that weekend. */
+  .away-card.to-do { border-color: #a3402c; }
+  .tag.away { border-color: #a3402c; color: #a3402c; }
+  .away-note { color: #8a3a28; margin-top: 2px; }
+  .away-actions { align-items: center; }
+  .away-actions form { display: inline; }
   .downloads { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .downloads span { margin-left: 8px; }
   .error { color: #8a3a28; margin: 0; }

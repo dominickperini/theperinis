@@ -5,6 +5,7 @@ import { wedding } from '../../../data/wedding';
 import { saveTheDate } from '../../../data/media';
 import { getParty, normalizeCode, searchParties, type Party } from '../../../lib/guests';
 import { getAddress } from '../../../lib/addresses';
+import { isAway } from '../../../lib/cannotcome';
 
 export const prerender = false;
 
@@ -20,6 +21,8 @@ const adding = !code && Astro.url.searchParams.get('new') === '1';
 
 let party: Party | null = null;
 let hasAddress = false;
+// The party told us already that it cannot come that weekend.
+let away = false;
 let matches: Party[] = [];
 let more = false;
 let lookupFailed = false;
@@ -27,7 +30,10 @@ try {
   if (code) {
     party = await getParty(code);
     // Do not show the saved address: anybody can search a last name.
-    if (party) hasAddress = !!(await getAddress(party.code));
+    if (party) {
+      hasAddress = !!(await getAddress(party.code));
+      away = await isAway(party.code);
+    }
   } else if (last && !adding) {
     ({ matches, more } = await searchParties(last));
   }
@@ -36,6 +42,13 @@ try {
   lookupFailed = true;
 }
 const searched = !code && !adding && !!last && !lookupFailed;
+// ?away=1 shows the "we cannot come" card for the party. ?ok=come is the message after a guest takes that answer back.
+const awayStep = !!party && Astro.url.searchParams.get('away') === '1';
+const cameBack = !!party && !away && Astro.url.searchParams.get('ok') === 'come';
+const TITLE = 'Where can we send your invitation?';
+const LEAD = 'A printed invitation will follow.';
+const AWAY_TITLE = 'You cannot come that weekend?';
+const AWAY_LEAD = 'We are sorry that we will not see you.';
 const addHref = `/wedding/address?new=1${last ? `&last=${encodeURIComponent(last)}` : ''}`;
 
 const messages: Record<string, string> = {
@@ -84,10 +97,11 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     </div>
 
     <div class="std-form" data-address data-contact={contact}>
-    <h2 class="form-title" id="address-title">Where can we send your invitation?</h2>
-    <p class="form-lead muted">A printed invitation will follow.</p>
+    <h2 class="form-title" id="address-title" data-title data-usual={TITLE} data-away-text={AWAY_TITLE}>{awayStep ? AWAY_TITLE : TITLE}</h2>
+    <p class="form-lead muted" data-lead data-usual={LEAD} data-away-text={AWAY_LEAD}>{awayStep ? AWAY_LEAD : LEAD}</p>
 
     {error && <p class="error card" role="alert" data-error>{error}</p>}
+    {cameBack && <p class="ok card" role="status" data-error>Thank you! Your answer "cannot come" is removed. We hope to see you on {wedding.date}.</p>}
 
     <!-- Step 1: find the name. The names show below the box while the guest types. -->
     <form class="card find" method="get" action="/wedding/address" role="search" data-find hidden={!!party || adding}>
@@ -137,12 +151,20 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 
     <!-- Step 2: the address. It is always in the page. Only one of the two first parts is in use
          (a part that is not in use is "disabled", so the browser does not send it). -->
-      <form class="card seated" method="post" action="/api/address" data-form hidden={!party && !adding}>
+      <form class="card seated" method="post" action="/api/address" data-form hidden={(!party && !adding) || awayStep}>
           <fieldset data-part="party" disabled={!party} hidden={!party}>
             <input type="hidden" name="code" value={party?.code ?? ''} />
             <p class="party">
               Address for <strong data-party-name>{party?.name}</strong>
               <span data-has-address hidden={!hasAddress}><br /><span class="muted">We already have an address for you. Send the form again to change it.</span></span>
+            </p>
+            <!-- An early "no": the guest can tell us now that they cannot come that weekend. -->
+            <p class="small away-ask" data-away-ask hidden={away}>
+              <a href={`/wedding/address?code=${party?.code ?? ''}&away=1`} data-away-open>Cannot come that weekend? Tell us.</a>
+            </p>
+            <p class="small away-told" data-away-told hidden={!away}>
+              You told us that you cannot come that weekend.{' '}
+              <button type="submit" class="as-link" form="come-back">Our plans changed: we can come.</button>
             </p>
             <label>
               Name on the envelope
@@ -215,6 +237,30 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 
         <button class="button" type="submit">Send my address</button>
         <p class="muted small"><a href="/wedding/address" data-back>{adding ? 'Search for my name again.' : 'This is not my name.'}</a></p>
+      </form>
+
+    <!-- The guest cannot come that weekend. This saves only that answer: the invitation and the address do not change. -->
+      <form class="card seated" method="post" action="/api/cannot-come" data-away hidden={!awayStep}>
+        <input type="hidden" name="code" value={party?.code ?? ''} />
+        <input type="hidden" name="answer" value="no" />
+        <p class="party"><strong data-away-name>{party?.name}</strong> cannot come on {wedding.date}.</p>
+        <p class="muted away-why">
+          Thank you for telling us early. It helps us with our plans. If your plans change, open your link again and tell us.
+        </p>
+        <label>
+          A note for us (optional)
+          <textarea name="note" maxlength="300" rows="3"></textarea>
+        </label>
+        <label class="hp" aria-hidden="true">
+          Website <input name="website" tabindex="-1" autocomplete="off" />
+        </label>
+        <button class="button" type="submit">Send: we cannot come</button>
+        <p class="muted small"><a href={`/wedding/address?code=${party?.code ?? ''}`} data-away-back>Go back to the address form.</a></p>
+      </form>
+      <!-- "Our plans changed: we can come." takes the answer back. -->
+      <form id="come-back" method="post" action="/api/cannot-come" hidden>
+        <input type="hidden" name="code" value={party?.code ?? ''} />
+        <input type="hidden" name="answer" value="yes" />
       </form>
     </div>
   </section>
@@ -298,7 +344,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 
   form { display: grid; gap: 20px; }
   label { display: grid; gap: 6px; font-weight: 600; font-size: 0.95rem; }
-  input, select {
+  input, select, textarea {
     font: inherit;
     font-weight: 400;
     padding: 12px 14px;
@@ -308,7 +354,15 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     width: 100%;
     transition: border-color 0.2s;
   }
-  input:focus, select:focus { outline: 1px solid var(--text); outline-offset: 0; border-color: var(--text); }
+  input:focus, select:focus, textarea:focus { outline: 1px solid var(--text); outline-offset: 0; border-color: var(--text); }
+  textarea { resize: vertical; min-height: 5.5em; }
+  /* The early "no". It is a quiet line: most guests go on to the address. */
+  .away-ask, .away-told { margin-top: -8px; }
+  .away-ask a { color: var(--muted); }
+  .away-told { color: #8a3a28; }
+  .away-why { margin: 0; }
+  .as-link { background: none; border: 0; padding: 0; font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .ok { border-color: var(--accent); }
   .row { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 16px; }
   @media (max-width: 560px) { .row { grid-template-columns: 1fr 1fr; } .row .city { grid-column: 1 / -1; } }
   .pair { display: grid; grid-template-columns: 1fr 3fr; gap: 16px; }
@@ -371,9 +425,10 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   const root = document.querySelector<HTMLElement>('[data-address]');
   const find = root?.querySelector<HTMLFormElement>('[data-find]');
   const form = root?.querySelector<HTMLFormElement>('[data-form]');
+  const awayCard = root?.querySelector<HTMLFormElement>('[data-away]');
   const input = find?.querySelector<HTMLInputElement>('[data-last]');
   const results = find?.querySelector<HTMLElement>('[data-results]');
-  if (root && find && form && input && results) {
+  if (root && find && form && awayCard && input && results) {
     const findButton = find.querySelector<HTMLButtonElement>('[data-find-button]')!;
     const eyebrow = document.querySelector<HTMLElement>('[data-eyebrow]');
     const parts = { party: form.querySelector<HTMLFieldSetElement>('[data-part="party"]')!, adding: form.querySelector<HTMLFieldSetElement>('[data-part="adding"]')! };
@@ -389,11 +444,22 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       // "in" is the class of the page fade: the card is in view now.
       el.classList.add('swap', 'in');
     };
-    const clearError = () => root.querySelector('[data-error]')?.remove();
+    const clearError = () => root.querySelectorAll('[data-error]').forEach((el) => el.remove());
+    // The question above the card: the usual one, or the one for "we cannot come".
+    const words = (awayWords: boolean) => {
+      for (const el of root.querySelectorAll<HTMLElement>('[data-title], [data-lead]')) el.textContent = (awayWords ? el.dataset.awayText : el.dataset.usual) ?? '';
+    };
+    const toTop = () => {
+      // Put the question at the top of the screen, below the menu bar.
+      const top = root.getBoundingClientRect().top;
+      if (top < 80 || top > window.innerHeight * 0.6) root.scrollIntoView({ block: 'start' });
+    };
 
     // ---- The three states of the page ----
     const showFind = (focus = true) => {
       form.hidden = true;
+      awayCard.hidden = true;
+      words(false);
       find.hidden = false;
       if (eyebrow) eyebrow.textContent = 'Save the date';
       swap(find);
@@ -403,14 +469,24 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       for (const [name, el] of Object.entries(parts)) el.hidden = el.disabled = name !== part;
       back.textContent = part === 'adding' ? 'Search for my name again.' : 'This is not my name.';
       find.hidden = true;
+      awayCard.hidden = true;
+      words(false);
       form.hidden = false;
       swap(form);
       // Start at the first box of the part. On a phone this opens the keyboard at the correct place.
       const first = parts[part].querySelector<HTMLInputElement>('input:not([type=hidden])');
       first?.focus({ preventScroll: true });
-      // Put the question at the top of the screen, below the menu bar.
-      const top = root.getBoundingClientRect().top;
-      if (top < 80 || top > window.innerHeight * 0.6) root.scrollIntoView({ block: 'start' });
+      toTop();
+    };
+    // The card "we cannot come" for the party that is selected.
+    const showAway = () => {
+      clearError();
+      find.hidden = true;
+      form.hidden = true;
+      words(true);
+      awayCard.hidden = false;
+      swap(awayCard);
+      toTop();
     };
     // A small screen: keep the box and the names in view (the keyboard of a phone hides the bottom half).
     // The question stays in view if there is sufficient room; if not, the card goes to the top.
@@ -425,14 +501,23 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     };
     input.addEventListener('focus', room);
     window.visualViewport?.addEventListener('resize', room);
-    const showParty = (p: { code: string; name: string; hasAddress: boolean }) => {
+    const partyCode = () => parts.party.querySelector<HTMLInputElement>('[name=code]')!.value;
+    const showParty = (p: { code: string; name: string; hasAddress: boolean; away?: boolean }, awayStep = false) => {
       clearError();
+      // The same party in the "cannot come" card and in the form that takes that answer back.
+      for (const el of root.querySelectorAll<HTMLInputElement>('[data-away] [name=code], #come-back [name=code]')) el.value = p.code;
+      awayCard.querySelector<HTMLElement>('[data-away-name]')!.textContent = p.name;
+      awayCard.querySelector<HTMLAnchorElement>('[data-away-back]')!.href = `${PAGE}?code=${encodeURIComponent(p.code)}`;
+      parts.party.querySelector<HTMLAnchorElement>('[data-away-open]')!.href = `${PAGE}?code=${encodeURIComponent(p.code)}&away=1`;
+      parts.party.querySelector<HTMLElement>('[data-away-ask]')!.hidden = !!p.away;
+      parts.party.querySelector<HTMLElement>('[data-away-told]')!.hidden = !p.away;
       parts.party.querySelector<HTMLInputElement>('[name=code]')!.value = p.code;
       parts.party.querySelector<HTMLElement>('[data-party-name]')!.textContent = p.name;
       parts.party.querySelector<HTMLElement>('[data-has-address]')!.hidden = !p.hasAddress;
       parts.party.querySelector<HTMLInputElement>('[name=name]')!.value = p.name;
       if (eyebrow) eyebrow.textContent = `For ${p.name}`;
-      showForm('party');
+      if (awayStep) showAway();
+      else showForm('party');
     };
     const showAdding = () => {
       clearError();
@@ -504,17 +589,18 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     });
 
     // ---- Clicks: a name, "add my name", and back to the search ----
-    const openCode = async (code: string, link?: HTMLElement) => {
+    const openCode = async (code: string, link?: HTMLElement, awayStep = false) => {
       link?.classList.add('busy');
+      const tail = awayStep ? '&away=1' : '';
       try {
         const res = await fetch(`/api/address-find?code=${encodeURIComponent(code)}`, { headers: { Accept: 'application/json' } });
         if (!res.ok) throw new Error(String(res.status));
         const { party } = await res.json();
-        go(`${PAGE}?code=${encodeURIComponent(party.code)}`);
-        showParty(party);
+        go(`${PAGE}?code=${encodeURIComponent(party.code)}${tail}`);
+        showParty(party, awayStep);
       } catch {
         // Load the page the old way: it shows the correct message.
-        location.href = `${PAGE}?code=${encodeURIComponent(code)}`;
+        location.href = `${PAGE}?code=${encodeURIComponent(code)}${tail}`;
       } finally {
         link?.classList.remove('busy');
       }
@@ -527,6 +613,14 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       if (a.dataset.code) {
         e.preventDefault();
         openCode(a.dataset.code, a);
+      } else if ('awayOpen' in a.dataset && partyCode()) {
+        e.preventDefault();
+        go(`${PAGE}?code=${encodeURIComponent(partyCode())}&away=1`);
+        showAway();
+      } else if ('awayBack' in a.dataset && partyCode()) {
+        e.preventDefault();
+        go(`${PAGE}?code=${encodeURIComponent(partyCode())}`);
+        showForm('party');
       } else if ('add' in a.dataset) {
         e.preventDefault();
         go(addHref());
@@ -545,7 +639,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     window.addEventListener('popstate', () => {
       const q = new URLSearchParams(location.search);
       const code = q.get('code');
-      if (code) return void openCode(code);
+      if (code) return void openCode(code, undefined, q.get('away') === '1');
       if (q.get('new') === '1') return showAdding();
       const last = (q.get('last') ?? '').trim();
       if (last && last !== input.value.trim()) input.value = last;

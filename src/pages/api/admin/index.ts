@@ -29,6 +29,7 @@ import {
 } from '../../../lib/guests';
 import { getAddress, saveAddress } from '../../../lib/addresses';
 import { logChange } from '../../../lib/adminlog';
+import { undoCannotCome } from '../../../lib/cannotcome';
 import { keepPlan } from '../../../lib/tables';
 
 export const prerender = false;
@@ -260,6 +261,16 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
       const list = form.get('list') === 'A' ? 'A' : 'B';
       const party = await reviewParty(String(form.get('code') ?? ''), list, Number.parseInt(String(form.get('seats') ?? ''), 10));
       return party ? done(`Kept ${party.name}: on the ${list} list, with ${seatsText(party.seats)}.`, [party.code]) : fail(missing);
+    }
+    case 'cannotcome-clear': {
+      // The answer "cannot come" from the address page is not correct: take it out. The record stays, with a mark.
+      const names: string[] = [];
+      for (const code of form.getAll('code').map(String).slice(0, 20)) {
+        const r = await undoCannotCome(code, 'admin');
+        if (r) names.push(r.party);
+      }
+      const party = await getParty(String(form.get('code') ?? ''));
+      return names.length ? done(`Removed the answer "cannot come" for ${names.join('; ')}.`, party ? [party.code] : []) : fail('Nothing changed.');
     }
     case 'delete': {
       const gone = await deleteParty(String(form.get('code') ?? ''));
