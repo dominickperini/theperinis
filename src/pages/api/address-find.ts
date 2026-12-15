@@ -1,13 +1,14 @@
 import type { APIRoute } from 'astro';
 import { getParty, normalizeCode, searchParties } from '../../lib/guests';
 import { getAddress } from '../../lib/addresses';
+import { isAway } from '../../lib/cannotcome';
 import { tooMany, visitor } from '../../lib/limit';
 
 export const prerender = false;
 
 // The name search of the address page, with no page reload.
 //   ?last=TEXT  gives the names that match (code and name only).
-//   ?code=CODE  gives one name, and if we have an address for it already.
+//   ?code=CODE  gives one name, if we have an address for it already, and if the party told us that it cannot come.
 // The search is here on the server: the browser never gets the full guest list.
 
 const json = (body: unknown, status = 200) =>
@@ -25,7 +26,7 @@ export const GET: APIRoute = async ({ url, request, clientAddress }) => {
       const party = await getParty(code);
       if (!party) return json({ error: 'code' }, 404);
       // Only yes or no: we do not show a saved address.
-      return json({ party: { code: party.code, name: party.name, hasAddress: !!(await getAddress(party.code)) } });
+      return json({ party: { code: party.code, name: party.name, hasAddress: !!(await getAddress(party.code)), away: await isAway(party.code) } });
     }
     const last = (url.searchParams.get('last') ?? '').trim().slice(0, 60);
     const { matches, more } = await searchParties(last);
