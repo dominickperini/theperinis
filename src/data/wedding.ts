@@ -48,7 +48,7 @@ export const schedule = [
 
 export const travel = {
   airports: [
-    { name: 'Denver International Airport (DEN)', note: 'About 1 hour by car to Dunafon Castle.' },
+    { name: 'Denver International Airport (DEN)', note: 'Dunafon Castle is about 25 minutes by car from Denver.' },
   ],
   // "address", "note" and "url" can be empty.
   hotels: [
