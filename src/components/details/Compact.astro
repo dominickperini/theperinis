@@ -119,7 +119,7 @@ const near = travel.thingsToDo.join(', ');
         <p class="label">03</p>
         <h2 id="stay-title">Stay</h2>
         {travel.hotels.map((h) => (
-          <p><strong>{h.url ? <a href={h.url} target="_blank" rel="noopener">{h.name}</a> : h.name}</strong><br /><span class="muted">{h.address}</span><br />{h.note}</p>
+          <p><strong>{h.url ? <a href={h.url} target="_blank" rel="noopener">{h.name}</a> : h.name}</strong>{h.address && <Fragment><br /><span class="muted">{h.address}</span></Fragment>}{h.note && <Fragment><br />{h.note}</Fragment>}</p>
         ))}
         {near && <p class="muted">Near there: {near}.</p>}
       </section>
@@ -134,7 +134,7 @@ const near = travel.thingsToDo.join(', ');
               <h3 class="label day-name">{d.short}</h3>
               <ol class="events">
                 {d.events.map((e) => (
-                  <li><span class="time">{e.time}</span><span class="what">{e.name}{(e.place || e.details) && <span class="muted more">{[e.place, e.details].filter(Boolean).join('. ')}</span>}</span></li>
+                  <li class:list={{ 'no-time': !e.time }}>{e.time && <span class="time">{e.time}</span>}<span class="what">{e.name}{(e.place || e.details) && <span class="muted more">{[e.place, e.details].filter(Boolean).join('. ')}</span>}</span></li>
                 ))}
               </ol>
             </div>
@@ -270,6 +270,7 @@ const near = travel.thingsToDo.join(', ');
   .day-name { margin: 0 0 4px; }
   .events { list-style: none; margin: 0; padding: 0; }
   .events li { display: grid; grid-template-columns: 62px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); align-items: baseline; }
+  .events li.no-time { grid-template-columns: 1fr; }
   .time { font-size: 0.85rem; letter-spacing: 0.04em; color: var(--accent); font-variant-numeric: tabular-nums; }
   .what { font-family: var(--display); font-size: 1.250rem; line-height: 1.2; }
   .more { display: block; font-family: var(--sans); font-size: 0.9rem; line-height: 1.4; margin-top: 2px; }

@@ -1,5 +1,5 @@
 // All wedding facts live here. Change a value in this file and every page
-// uses the new value. Text in [square brackets] is a placeholder: replace it.
+// uses the new value.
 
 export const wedding = {
   couple: { first: 'Dominick', second: 'Sarah', lastName: 'Perini' },
@@ -12,7 +12,7 @@ export const wedding = {
     mapUrl: 'https://www.google.com/maps/search/?api=1&query=Dunafon+Castle+24020+SH-74+Indian+Hills+CO+80454',
   },
   rsvpDeadline: 'Thursday, July 1, 2027',
-  contactEmail: '[contact email]',
+  contactEmail: '', // Empty = the pages tell guests to send a message to the two of you.
   hashtag: '', // Example: '#ThePerinis'
 };
 
@@ -27,64 +27,63 @@ export const story = [
   { title: 'We get married', date: 'September 5, 2027', text: 'At Dunafon Castle. We hope to see you there!' },
 ];
 
+// Where a fact is not known yet, the text says "To be determined".
+// An event with no time: leave "time" empty.
 export const schedule = [
   {
     day: 'Saturday, September 4, 2027',
     events: [
-      {
-        time: '[Time]',
-        name: 'Welcome drinks',
-        place: '[Place]',
-        details: 'All guests are welcome. [Remove this event if you do not have one.]',
-      },
+      { time: '', name: 'To be determined', place: '', details: 'We will put the plans for Saturday here.' },
     ],
   },
   {
     day: 'Sunday, September 5, 2027',
     events: [
-      { time: '[Time]', name: 'Ceremony', place: 'Dunafon Castle', details: 'Please arrive 20 minutes early.' },
-      { time: '[Time]', name: 'Cocktail hour', place: 'Dunafon Castle', details: '' },
-      { time: '[Time]', name: 'Dinner and dancing', place: 'Dunafon Castle', details: '' },
-      { time: '[Time]', name: 'Last dance', place: '', details: '' },
+      { time: '', name: 'Ceremony', place: 'Dunafon Castle', details: 'Time: to be determined' },
+      { time: '', name: 'Cocktail hour', place: 'Dunafon Castle', details: 'Time: to be determined' },
+      { time: '', name: 'Dinner and dancing', place: 'Dunafon Castle', details: 'Time: to be determined' },
     ],
   },
 ];
 
 export const travel = {
   airports: [
-    { name: '[Nearest airport (code)]', note: '[Distance or drive time to the venue]' },
+    { name: 'Denver International Airport (DEN)', note: 'About 1 hour by car to Dunafon Castle.' },
   ],
+  // "address", "note" and "url" can be empty.
   hotels: [
     {
-      name: '[Hotel name]',
-      address: '[Hotel address]',
-      note: 'We have a room block. Use the code [CODE]. Book before [date].',
+      name: 'To be determined',
+      address: '',
+      note: 'We will put the hotels here when we know them.',
       url: '',
     },
   ],
-  gettingAround: '[Tell guests about parking, shuttles, or ride share.]',
-  thingsToDo: [
-    '[A place to eat]',
-    '[A place to visit]',
-  ],
+  gettingAround:
+    'You need a car or a ride. From Denver, go to Morrison, then go west on Highway 74 through Bear Creek Canyon. Parking and shuttles: to be determined.',
+  // Places to eat or visit near the hotels. Empty = the line does not show.
+  thingsToDo: [] as string[],
 };
 
 export const registry = {
-  intro:
-    'Your presence at our wedding is the best gift. If you want to give a gift, you can find our registry here.',
+  intro: 'Your presence at our wedding is the best gift.',
+  // A link with an empty "url" shows as plain text.
   links: [
-    { name: '[Store name]', url: '' },
+    { name: 'Registry: to be determined', url: '' },
   ],
 };
 
 export const faq = [
-  { q: 'What is the dress code?', a: '[Dress code, for example: Cocktail attire.]' },
+  { q: 'What is the dress code?', a: 'To be determined.' },
   { q: 'Can I bring a guest?', a: 'Your invitation shows the number of seats that we saved for you. Please RSVP only for these seats.' },
-  { q: 'Are children welcome?', a: '[Yes or no, and any details.]' },
-  { q: 'Is the venue indoors or outdoors?', a: '[Indoors, outdoors, or both. Tell guests what shoes to wear.]' },
-  { q: 'Is there parking at the venue?', a: '[Parking details.]' },
+  { q: 'Are children welcome?', a: 'To be determined.' },
+  { q: 'Is the venue indoors or outdoors?', a: 'To be determined.' },
+  { q: 'Is there parking at the venue?', a: 'To be determined.' },
   { q: 'When must I RSVP?', a: `Please RSVP by ${wedding.rsvpDeadline}.` },
-  { q: 'Who do I contact with questions?', a: `Send an email to ${wedding.contactEmail}.` },
+  {
+    q: 'Who do I contact with questions?',
+    a: wedding.contactEmail ? `Send an email to ${wedding.contactEmail}.` : 'Send a message to Dominick or Sarah.',
+  },
 ];
 
 export const nav = [
