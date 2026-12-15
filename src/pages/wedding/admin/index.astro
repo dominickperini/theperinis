@@ -187,7 +187,7 @@ const filters = [
   { id: 'plus', label: 'With a +1', n: has('plus') },
   { id: 'linked', label: 'Linked', n: has('linked') },
   { id: 'diet', label: 'Dietary needs', n: has('diet') },
-].filter((f) => f.n > 0);
+];
 const aToInvite = aParties.filter((p) => p.status === 'not_invited');
 const lists = [
   { id: 'A', title: 'A list', note: 'These guests get the first invitations.', parties: aParties },
@@ -322,15 +322,17 @@ const lists = [
             <div class="tools">
               <div class="find">
                 <input type="search" placeholder="Find a name" aria-label="Find a name in the lists" data-find />
-                {filters.length > 0 && (
-                  <div class="filters" role="group" aria-label="Show only">
-                    <button type="button" class="pill" data-filter="" aria-pressed="true">All {parties.length}</button>
-                    {filters.map((f) => (
-                      <button type="button" class="pill" data-filter={f.id} aria-pressed="false">{f.label} {f.n}</button>
-                    ))}
-                  </div>
-                )}
+                {/* A filter with no names is hidden, but it is in the page: if it is the one in use, the script shows it. */}
+                <div class="filters" role="group" aria-label="Show only" hidden={!filters.some((f) => f.n > 0)} data-filters>
+                  <button type="button" class="pill" data-filter="" aria-pressed="true">All {parties.length}</button>
+                  {filters.map((f) => (
+                    <button type="button" class="pill" data-filter={f.id} aria-pressed="false" hidden={f.n === 0}>{f.label} {f.n}</button>
+                  ))}
+                </div>
               </div>
+              <p class="small none-match" data-none-match hidden role="status">
+                No invitation matches what you selected. <button type="button" class="link" data-show-all>Show all</button>
+              </p>
               <div class="groups-bar">
                 <div class="view" role="group" aria-label="View">
                   <button type="button" class="pill" data-view="lists" aria-pressed="true">A and B lists</button>
@@ -861,6 +863,8 @@ const lists = [
   /* The lists: rows of facts, with three small actions. All other changes are in the "Change" window. */
   .tools { margin: 24px 0 12px; display: grid; gap: 10px; }
   .find { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+  .none-match { margin: 0; padding: 10px 14px; border: 1px solid var(--accent); background: var(--surface); }
+  .filters[hidden], .pill[hidden], .none-match[hidden] { display: none; }
   .find input { width: min(100%, 260px); }
   .filters { display: flex; flex-wrap: wrap; gap: 6px; }
   .how { margin: 0; }
@@ -1134,14 +1138,35 @@ const lists = [
   let showCards = () => {};
   const show = () => {
     const q = (find?.value ?? '').trim().toLowerCase();
+    let seen = 0;
     for (const tr of rows) {
       const name = (tr.querySelector('.name')?.textContent ?? '').toLowerCase();
       tr.hidden =
         (q !== '' && !name.includes(q)) ||
         (flag !== '' && !(tr.dataset.flags ?? '').split(' ').includes(flag)) ||
         (group !== null && (tr.dataset.group ?? '') !== group);
+      if (!tr.hidden) seen += 1;
     }
+    const none = document.querySelector<HTMLElement>('[data-none-match]');
+    if (none) none.hidden = seen > 0 || rows.length === 0;
     showCards();
+  };
+  // What you select stays on: the filter button, the group circle and the text in "Find a name".
+  // Each action loads the page again, and you can go to a different page and come back. It stays until you turn it off.
+  const KEEP = 'admin-filter';
+  const keep = () => {
+    try { localStorage.setItem(KEEP, JSON.stringify({ flag, group, find: (find?.value ?? '').trim() })); } catch { /* No storage: the filter starts as "All". */ }
+  };
+  const press = () => {
+    filterButtons.forEach((b) => {
+      const on = (b.dataset.filter ?? '') === flag;
+      b.setAttribute('aria-pressed', String(on));
+      // The filter in use shows also when no name is in it now.
+      if (on) b.hidden = false;
+    });
+    const wrap = document.querySelector<HTMLElement>('[data-filters]');
+    if (wrap && flag !== '') wrap.hidden = false;
+    circles.forEach((b) => b.setAttribute('aria-pressed', String(group !== null && b.dataset.circle === group)));
   };
   // Put rows in a group. An empty name takes them out of their group.
   const askName = (text: string, start = '') => (window.prompt(text, start) ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -1162,7 +1187,8 @@ const lists = [
       if (sel.length) return putInGroup(sel.map((tr) => tr.dataset.code ?? ''), btn.dataset.circle ?? '');
       // With no names ticked, it shows only that group. A second click shows all the groups again.
       group = group === btn.dataset.circle ? null : (btn.dataset.circle ?? null);
-      circles.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.circle === group)));
+      press();
+      keep();
       show();
     });
   });
@@ -1375,14 +1401,31 @@ const lists = [
       if (confirm(`Delete the group ${name}? The people stay on the lists, with no group.`)) quick('group-delete', [], { group: name });
     });
   });
-  find?.addEventListener('input', show);
+  find?.addEventListener('input', () => { keep(); show(); });
   filterButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       flag = btn.dataset.filter ?? '';
-      filterButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      press();
+      keep();
       show();
     });
   });
+  document.querySelector('[data-show-all]')?.addEventListener('click', () => {
+    flag = '';
+    group = null;
+    if (find) find.value = '';
+    press();
+    keep();
+    show();
+  });
+  // Put back what was selected before the page loaded. A filter or a group that is not there any more is ignored.
+  try {
+    const was = JSON.parse(localStorage.getItem(KEEP) ?? '{}') as { flag?: unknown; group?: unknown; find?: unknown };
+    if (typeof was.flag === 'string' && filterButtons.some((b) => b.dataset.filter === was.flag)) flag = was.flag;
+    if (typeof was.group === 'string' && circles.some((b) => b.dataset.circle === was.group)) group = was.group;
+    if (find && typeof was.find === 'string' && was.find && !find.value) find.value = was.find.slice(0, 80);
+    if (flag !== '' || group !== null || find?.value) { press(); show(); }
+  } catch { /* No storage, or text that we cannot read: the filter starts as "All". */ }
 
   // The row actions and the bar for ticked names post through one small form.
   const bar = document.querySelector<HTMLElement>('[data-bulk]');
