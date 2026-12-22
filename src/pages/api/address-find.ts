@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { getParty, normalizeCode, searchParties } from '../../lib/guests';
+import { getParty, normalizeCode, partyLabel, searchParties } from '../../lib/guests';
 import { getAddress } from '../../lib/addresses';
 import { isAway } from '../../lib/cannotcome';
 import { isComing } from '../../lib/plantocome';
@@ -27,7 +27,8 @@ export const GET: APIRoute = async ({ url, request, clientAddress }) => {
       const party = await getParty(code);
       if (!party) return json({ error: 'code' }, 404);
       // Only yes or no: we do not show a saved address.
-      return json({ party: { code: party.code, name: party.name, hasAddress: !!(await getAddress(party.code)), away: await isAway(party.code), coming: await isComing(party.code) } });
+      // "label" is the names as the guest reads them (a +1 shows as "and guest").
+      return json({ party: { code: party.code, name: party.name, label: partyLabel(party), plusOne: !!party.plusOne, hasAddress: !!(await getAddress(party.code)), away: await isAway(party.code), coming: await isComing(party.code) } });
     }
     const last = (url.searchParams.get('last') ?? '').trim().slice(0, 60);
     const { matches, more } = await searchParties(last);

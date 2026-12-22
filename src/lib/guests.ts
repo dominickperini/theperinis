@@ -129,6 +129,13 @@ export async function searchParties(text: string, keep: (p: Party) => boolean = 
 }
 
 /** The RSVP form is open for a party when its printed invitation is sent. */
+/**
+ * The people of an invitation, as a guest reads them: a "+1" shows as "and guest".
+ * If the name that we typed has these words already, it stays as it is.
+ */
+export const partyLabel = (p: Pick<Party, 'name' | 'plusOne'>) =>
+  p.plusOne && !/\bguests?\b|\+\s*1|plus[ -]one/i.test(p.name) ? `${p.name} and guest` : p.name;
+
 export const rsvpOpen = (p: Party) => p.status !== 'not_invited';
 /**
  * The RSVP page shows a party when the RSVP is open for it, or when the party is on the A list:
