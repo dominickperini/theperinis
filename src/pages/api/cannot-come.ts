@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { getParty } from '../../lib/guests';
 import { saveCannotCome, undoCannotCome } from '../../lib/cannotcome';
+import { undoPlanToCome } from '../../lib/plantocome';
 import { storageReady } from '../../lib/store';
 import { tooMany, visitor } from '../../lib/limit';
 
@@ -31,6 +32,8 @@ export const POST: APIRoute = async ({ request, redirect, clientAddress }) => {
       return redirect(`/wedding/address?code=${encodeURIComponent(party.code)}&ok=come`, 303);
     }
     await saveCannotCome(party.code, party.name, String(form.get('note') ?? ''));
+    // The newest answer is the one in effect.
+    await undoPlanToCome(party.code, 'guest');
     return redirect('/wedding/address/noted', 303);
   } catch (err) {
     console.error('Could not save the answer', err);
