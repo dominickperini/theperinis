@@ -3,7 +3,7 @@ import Layout from '../../../layouts/Layout.astro';
 import Photo from '../../../components/Photo.astro';
 import { wedding } from '../../../data/wedding';
 import { saveTheDate } from '../../../data/media';
-import { getParty, normalizeCode, searchParties, type Party } from '../../../lib/guests';
+import { getParty, normalizeCode, partyLabel, searchParties, type Party } from '../../../lib/guests';
 import { getAddress } from '../../../lib/addresses';
 import { isAway } from '../../../lib/cannotcome';
 import { isComing } from '../../../lib/plantocome';
@@ -45,6 +45,8 @@ try {
   console.error('Could not read the guest list', err);
   lookupFailed = true;
 }
+// The names as the guest reads them: a +1 shows as "and guest".
+const label = party ? partyLabel(party) : '';
 const searched = !code && !adding && !!last && !lookupFailed;
 // ?away=1 shows the "we cannot come" card for the party. ?ok=come is the message after a guest takes that answer back.
 const awayStep = !!party && Astro.url.searchParams.get('away') === '1';
@@ -92,7 +94,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   <section class="std wide" aria-labelledby="std-title">
     <Photo media={saveTheDate} eager ratio="1303 / 1963" class="std-photo" sizes="(min-width: 860px) 36vw, 45vw" />
     <div class="std-words">
-      <p class="eyebrow" data-eyebrow>{party ? `For ${party.name}` : 'Save the date'}</p>
+      <p class="eyebrow" data-eyebrow>{party ? `For ${label}` : 'Save the date'}</p>
       <h1 id="std-title" class="std-names">
         <span>{wedding.couple.first}</span>
         <span><em>&amp;</em> {wedding.couple.second}</span>
@@ -163,10 +165,13 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       <form class="card seated" method="post" action="/api/address" data-form hidden={(!party && !adding) || awayStep}>
           <fieldset data-part="party" disabled={!party} hidden={!party}>
             <input type="hidden" name="code" value={party?.code ?? ''} />
-            <p class="party">
-              Address for <strong data-party-name>{party?.name}</strong>
-              <span data-has-address hidden={!hasAddress}><br /><span class="muted">We already have an address for you. Send the form again to change it.</span></span>
-            </p>
+            <!-- Who the save-the-date is for: each name, and "and guest" for a +1. -->
+            <div class="who">
+              <p class="label">This save the date is for</p>
+              <p class="who-names" data-party-name>{label}</p>
+              <p class="small muted" data-plus-note hidden={!party?.plusOne}>Your invitation includes one guest of your choice.</p>
+              <p class="small muted" data-has-address hidden={!hasAddress}>We already have an address for you. Send the form again to change it.</p>
+            </div>
             <!-- An early "yes". A guest who gave the address before can tell us with one click. -->
             <p class="small plan-told" data-plan-told hidden={!coming}>You told us that you plan to come. Thank you!</p>
             <p class="small plan-quick" data-plan-quick hidden={!hasAddress || coming}>
@@ -265,7 +270,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       <form class="card seated" method="post" action="/api/cannot-come" data-away hidden={!awayStep}>
         <input type="hidden" name="code" value={party?.code ?? ''} />
         <input type="hidden" name="answer" value="no" />
-        <p class="party"><strong data-away-name>{party?.name}</strong> cannot come on {wedding.date}.</p>
+        <p class="party"><strong data-away-name>{label}</strong> cannot come on {wedding.date}.</p>
         <p class="muted away-why">
           Thank you for telling us early. It helps us with our plans. If your plans change, open your link again and tell us.
         </p>
@@ -444,6 +449,10 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .small { font-size: 0.9rem; margin: 0; }
   .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
   .party { margin: 0; font-size: 1.05rem; }
+  /* Who the save-the-date is for: the names are large, so the guest sees them first. */
+  .who { display: grid; gap: 6px; }
+  .who p { margin: 0; }
+  .who-names { font-family: var(--display); font-size: clamp(1.5rem, 6vw, 1.9rem); line-height: 1.15; text-wrap: balance; }
   .error { border-color: #b4553f; color: #8a3a28; }
   button { justify-self: start; }
 </style>
@@ -535,7 +544,8 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     window.visualViewport?.addEventListener('resize', room);
     const partyCode = () => parts.party.querySelector<HTMLInputElement>('[name=code]')!.value;
     const planBox = form.querySelector<HTMLInputElement>('[data-plan]')!;
-    const showParty = (p: { code: string; name: string; hasAddress: boolean; away?: boolean; coming?: boolean }, awayStep = false) => {
+    const showParty = (p: { code: string; name: string; label?: string; plusOne?: boolean; hasAddress: boolean; away?: boolean; coming?: boolean }, awayStep = false) => {
+      const label = p.label ?? p.name;
       clearError();
       // The same party in the "cannot come" card and in the form that takes that answer back.
       for (const el of root.querySelectorAll<HTMLInputElement>('[data-away] [name=code], #come-back [name=code], #plan-yes [name=code]')) el.value = p.code;
@@ -543,16 +553,17 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       planBox.checked = !!p.coming;
       parts.party.querySelector<HTMLElement>('[data-plan-told]')!.hidden = !p.coming;
       parts.party.querySelector<HTMLElement>('[data-plan-quick]')!.hidden = !p.hasAddress || !!p.coming;
-      awayCard.querySelector<HTMLElement>('[data-away-name]')!.textContent = p.name;
+      awayCard.querySelector<HTMLElement>('[data-away-name]')!.textContent = label;
       awayCard.querySelector<HTMLAnchorElement>('[data-away-back]')!.href = `${PAGE}?code=${encodeURIComponent(p.code)}`;
       parts.party.querySelector<HTMLAnchorElement>('[data-away-open]')!.href = `${PAGE}?code=${encodeURIComponent(p.code)}&away=1`;
       parts.party.querySelector<HTMLElement>('[data-away-ask]')!.hidden = !!p.away;
       parts.party.querySelector<HTMLElement>('[data-away-told]')!.hidden = !p.away;
       parts.party.querySelector<HTMLInputElement>('[name=code]')!.value = p.code;
-      parts.party.querySelector<HTMLElement>('[data-party-name]')!.textContent = p.name;
+      parts.party.querySelector<HTMLElement>('[data-party-name]')!.textContent = label;
+      parts.party.querySelector<HTMLElement>('[data-plus-note]')!.hidden = !p.plusOne;
       parts.party.querySelector<HTMLElement>('[data-has-address]')!.hidden = !p.hasAddress;
       parts.party.querySelector<HTMLInputElement>('[name=name]')!.value = p.name;
-      if (eyebrow) eyebrow.textContent = `For ${p.name}`;
+      if (eyebrow) eyebrow.textContent = `For ${label}`;
       if (awayStep) showAway();
       else showForm('party');
     };
