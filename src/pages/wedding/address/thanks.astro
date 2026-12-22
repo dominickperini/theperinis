@@ -7,11 +7,17 @@ import { wedding } from '../../../data/wedding';
   <div class="container center">
     <p class="eyebrow">Address received</p>
     <h1>Thank you!</h1>
-    <p>Watch your mailbox for the invitation. We hope that you can join us on {wedding.date}.</p>
+    <!-- The address form sends ?plan=1 when the guest marked "We plan to come". -->
+    <p data-plan hidden>We are glad that you plan to come!</p>
+    <p>Formal invitations with RSVPs coming soon. Watch your mailbox. We hope that you can join us on {wedding.date}.</p>
     <p><a class="button" href="/wedding">See the wedding website</a></p>
     <p class="muted">To change your address, <a href="/wedding/address">send the form again</a>.</p>
   </div>
 </Layout>
+
+<script is:inline>
+  if (new URLSearchParams(location.search).get('plan') === '1') document.querySelector('[data-plan]')?.removeAttribute('hidden');
+</script>
 
 <style>
   .center { text-align: center; padding-top: 40px; }

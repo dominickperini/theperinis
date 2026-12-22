@@ -1,6 +1,8 @@
 import type { APIRoute } from 'astro';
 import { addByGuest, getParty, saveParty } from '../../lib/guests';
 import { parseAddress, saveAddress } from '../../lib/addresses';
+import { undoCannotCome } from '../../lib/cannotcome';
+import { savePlanToCome, undoPlanToCome } from '../../lib/plantocome';
 import { storageReady } from '../../lib/store';
 
 export const prerender = false;
@@ -46,7 +48,17 @@ export const POST: APIRoute = async ({ request, redirect }) => {
     // Keep the email on the party too, if we do not have one yet.
     if (address.email && !party.email) await saveParty({ ...party, email: address.email });
 
-    return redirect('/wedding/address/thanks', 303);
+    // "We plan to come": an early answer, not the RSVP. The box shows the answer that we have,
+    // so a box with no mark takes the answer back. A form with no box changes nothing.
+    const plan = form.get('plan') === 'yes';
+    if (plan) {
+      await savePlanToCome(party.code, party.name);
+      await undoCannotCome(party.code, 'guest');
+    } else if (form.get('planAsked') === '1') {
+      await undoPlanToCome(party.code, 'guest');
+    }
+
+    return redirect(`/wedding/address/thanks${plan ? '?plan=1' : ''}`, 303);
   } catch (err) {
     console.error('Could not save the address', err);
     return back('server');

@@ -5,6 +5,7 @@ import { GROUP_PALETTE, backfill, getSettings, groupColor, groupNames, linkedPar
 import { listRsvps } from '../../../lib/rsvp';
 import { listAddresses, type Address } from '../../../lib/addresses';
 import { listCannotCome, type CannotCome } from '../../../lib/cannotcome';
+import { listPlanToCome, type PlanToCome } from '../../../lib/plantocome';
 import { recentChanges, type LogEntry } from '../../../lib/adminlog';
 import { wedding } from '../../../data/wedding';
 
@@ -29,6 +30,8 @@ let settings: Settings = { capacity: 0 };
 let rsvpDiet = new Map<string, string>();
 // Guests who told us on the address page that they cannot come that weekend, by invitation code.
 let cannotCome = new Map<string, CannotCome>();
+// Guests who told us on the address page that they plan to come (an early answer, not the RSVP), by invitation code.
+let planToCome = new Map<string, PlanToCome>();
 if (admin) {
   parties = await listParties();
   linked = await linkedParties();
@@ -38,6 +41,7 @@ if (admin) {
   rsvpDiet = new Map((await listRsvps()).filter((r) => r.code && r.dietary).map((r) => [r.code!, r.dietary]));
   addresses = new Map((await listAddresses()).map((a) => [a.code, a]));
   cannotCome = new Map((await listCannotCome()).map((r) => [r.code, r]));
+  planToCome = new Map((await listPlanToCome()).map((r) => [r.code, r]));
   s = stats(parties, settings);
   next = s.aNotInvited === 0 ? backfill(parties, s.open) : [];
 }
@@ -64,6 +68,10 @@ const membersOf = (p: Party) => linked.get(p.code) ?? [];
 // The "cannot come" answers for an invitation: its own, and those of the names that are linked into it.
 const awayOf = (p: Party) => [p, ...membersOf(p)].map((x) => cannotCome.get(x.code)).filter((r): r is CannotCome => !!r);
 const awayText = (r: CannotCome, p: Party) => `${r.party !== p.name ? `${r.party}: ` : ''}told us ${fmt(r.at)}${r.note ? `: "${r.note}"` : ''}`;
+// The "we plan to come" answers for an invitation: its own, and those of the names that are linked into it.
+// An invitation with the RSVP "Yes" does not show it: the RSVP is the answer then.
+const comingOf = (p: Party) => (p.status === 'attending' ? [] : [p, ...membersOf(p)].map((x) => planToCome.get(x.code)).filter((r): r is PlanToCome => !!r));
+const comingText = (r: PlanToCome, p: Party) => `${r.party !== p.name ? `${r.party}: ` : ''}told us ${fmt(r.at)}`;
 // Each group has a colour. It keeps that colour when we change the order of the groups.
 const COLORS = GROUP_PALETTE;
 const colorOf = (group?: string) => (group ? COLORS[groupColor(settings, groups, group) % COLORS.length] : 'transparent');
@@ -186,6 +194,7 @@ const flags = (p: Party) =>
     membersOf(p).length > 0 && 'linked',
     dietOf(p) && 'diet',
     awayOf(p).length > 0 && 'away',
+    comingOf(p).length > 0 && 'coming',
   ].filter(Boolean).join(' ');
 const has = (flag: string) => parties.filter((p) => flags(p).split(' ').includes(flag)).length;
 const filters = [
@@ -195,10 +204,13 @@ const filters = [
   { id: 'plus', label: 'With a +1', n: has('plus') },
   { id: 'linked', label: 'Linked', n: has('linked') },
   { id: 'diet', label: 'Dietary needs', n: has('diet') },
+  { id: 'coming', label: 'Plan to come', n: has('coming') },
   { id: 'away', label: 'Cannot come', n: has('away') },
 ];
 // The early "no" answers. "To do" are the ones where the RSVP is not set to No yet.
 const awayParties = parties.filter((p) => awayOf(p).length > 0);
+// The early "yes" answers.
+const comingParties = parties.filter((p) => comingOf(p).length > 0);
 const awayToDo = awayParties.filter((p) => p.status !== 'declined');
 const aToInvite = aParties.filter((p) => p.status === 'not_invited');
 const lists = [
@@ -280,6 +292,7 @@ const lists = [
                     <button type="button" class="link copy" data-copy={generalLink}>Copy link</button>.
                     A guest who is not on the list can add their name there.
                     {toCheck.length > 0 && <> <a href="#check"><strong>{count(toCheck.length, 'new name')} to check.</strong></a></>}
+                    {comingParties.length > 0 && <> <strong>{count(comingParties.length, 'invitation says', 'invitations say')} "we plan to come" ({count(seatsOf(comingParties), 'seat')}).</strong></>}
                     {awayParties.length > 0 && <> <a href="#away"><strong>{count(awayParties.length, 'invitation says', 'invitations say')} "cannot come".</strong></a></>}
                   </p>
                 </div>
@@ -488,12 +501,14 @@ const lists = [
                           {p.plusOne && <span class="tag plus" title="One seat is for a guest that this person brings">+1</span>}
                           {membersOf(p).length > 0 && <span class="tag" title={`Linked: ${membersOf(p).map((m) => m.name).join('; ')}`}>Linked {membersOf(p).length + 1}</span>}
                           {p.group && <span class="tag group"><i class="dot" style={`background:${colorOf(p.group)}`}></i>{p.group}</span>}
+                          {comingOf(p).length > 0 && <span class="tag coming" title="This guest told us on the address page that they plan to come. It is not the RSVP.">Plans to come</span>}
                           {awayOf(p).length > 0 && <span class="tag away" title="This guest told us on the address page that they cannot come that weekend">Cannot come</span>}
                           <span class="tag in-list">{p.list} list</span>
                           {changed.has(p.code) && <span class="tag new">Changed</span>}
                           {p.addedByGuest && <span class="muted small"> (added by guest)</span>}
                           <div class="muted small" data-focus="phone">{[p.email, p.phone].filter(Boolean).join(' · ') || 'No email or phone'}</div>
                           {dietOf(p) && <div class="small diet" data-focus="dietary">Diet: {dietOf(p)}</div>}
+                          {comingOf(p).map((r) => <div class="small coming-note">Plans to come ({comingText(r, p)})</div>)}
                           {awayOf(p).map((r) => <div class="small away-note">Cannot come that weekend ({awayText(r, p)})</div>)}
                         </td>
                         <td data-label="Seats" data-focus="seats">{p.seats}</td>
@@ -1049,6 +1064,8 @@ const lists = [
   /* Guests who told us that they cannot come that weekend. */
   .away-card.to-do { border-color: #a3402c; }
   .tag.away { border-color: #a3402c; color: #a3402c; }
+  .tag.coming { border-color: var(--accent); color: var(--accent); }
+  .coming-note { color: var(--accent); margin-top: 2px; }
   .away-note { color: #8a3a28; margin-top: 2px; }
   .away-actions { align-items: center; }
   .away-actions form { display: inline; }

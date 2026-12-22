@@ -7,6 +7,7 @@ import { isAdmin } from '../../../lib/auth';
 import { listParties, type Party } from '../../../lib/guests';
 import { listAddresses } from '../../../lib/addresses';
 import { listCannotCome } from '../../../lib/cannotcome';
+import { listPlanToCome } from '../../../lib/plantocome';
 import { addressLink, emailMessage, groupMessage, mailtoHref, smsHref, subject, textMessage } from '../../../lib/savethedate';
 import { saveTheDate } from '../../../data/media';
 
@@ -22,6 +23,7 @@ const all = await listParties();
 const withAddress = new Set((await listAddresses()).map((a) => a.code));
 // Guests who told us on the address page that they cannot come that weekend.
 const away = new Set((await listCannotCome()).map((r) => r.code));
+const coming = new Set((await listPlanToCome()).map((r) => r.code));
 const parties = all.filter((p) => p.list === list);
 const sent = parties.filter((p) => p.stdSentAt).length;
 const answered = parties.filter((p) => withAddress.has(p.code)).length;
@@ -105,6 +107,7 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
                   <button type="button" class="link toggle" data-sent={p.stdSentAt ? '1' : '0'}>{p.stdSentAt ? 'Undo' : 'Mark as sent'}</button>
                 </span>
                 <span>
+                  {coming.has(p.code) && <><span class="coming">Plans to come</span>{' '}</>}
                   {away.has(p.code) && <><a class="away" href="/wedding/admin#away">Cannot come</a>{' '}</>}
                   {withAddress.has(p.code) ? <span class="have">Address received</span> : <span class="muted">No address yet</span>}{' '}
                   <a class="muted small" href={addressLink(p, Astro.url.origin)} target="_blank" rel="noopener">Open their link</a>
@@ -234,6 +237,7 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
   .link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-dark, var(--accent)); text-decoration: underline; cursor: pointer; }
   .have { color: var(--accent); font-weight: 600; }
   .away { color: #a3402c; font-weight: 600; }
+  .coming { color: var(--accent); font-weight: 600; }
   .notice { border-color: var(--accent); }
   .fail { border-color: #a3402c; color: #8a3a28; }
 </style>

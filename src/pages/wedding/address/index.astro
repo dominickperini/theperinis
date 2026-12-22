@@ -6,6 +6,7 @@ import { saveTheDate } from '../../../data/media';
 import { getParty, normalizeCode, searchParties, type Party } from '../../../lib/guests';
 import { getAddress } from '../../../lib/addresses';
 import { isAway } from '../../../lib/cannotcome';
+import { isComing } from '../../../lib/plantocome';
 
 export const prerender = false;
 
@@ -23,6 +24,8 @@ let party: Party | null = null;
 let hasAddress = false;
 // The party told us already that it cannot come that weekend.
 let away = false;
+// The party told us already that it plans to come (an early answer, not the RSVP).
+let coming = false;
 let matches: Party[] = [];
 let more = false;
 let lookupFailed = false;
@@ -33,6 +36,7 @@ try {
     if (party) {
       hasAddress = !!(await getAddress(party.code));
       away = await isAway(party.code);
+      coming = await isComing(party.code);
     }
   } else if (last && !adding) {
     ({ matches, more } = await searchParties(last));
@@ -45,6 +49,10 @@ const searched = !code && !adding && !!last && !lookupFailed;
 // ?away=1 shows the "we cannot come" card for the party. ?ok=come is the message after a guest takes that answer back.
 const awayStep = !!party && Astro.url.searchParams.get('away') === '1';
 const cameBack = !!party && !away && Astro.url.searchParams.get('ok') === 'come';
+// ?ok=plan is the message after "we plan to come" with one click.
+const planned = !!party && coming && Astro.url.searchParams.get('ok') === 'plan';
+// Dominick's words. The same line is on the page after the address is sent.
+const SOON = 'Formal invitations with RSVPs coming soon.';
 const TITLE = 'Where can we send your invitation?';
 const LEAD = 'A printed invitation will follow.';
 const AWAY_TITLE = 'You cannot come that weekend?';
@@ -102,6 +110,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 
     {error && <p class="error card" role="alert" data-error>{error}</p>}
     {cameBack && <p class="ok card" role="status" data-error>Thank you! Your answer "cannot come" is removed. We hope to see you on {wedding.date}.</p>}
+    {planned && <p class="ok card" role="status" data-error>Thank you! We are glad that you plan to come. {SOON}</p>}
 
     <!-- Step 1: find the name. The names show below the box while the guest types. -->
     <form class="card find" method="get" action="/wedding/address" role="search" data-find hidden={!!party || adding}>
@@ -157,6 +166,12 @@ Astro.response.headers.set('Cache-Control', 'no-store');
             <p class="party">
               Address for <strong data-party-name>{party?.name}</strong>
               <span data-has-address hidden={!hasAddress}><br /><span class="muted">We already have an address for you. Send the form again to change it.</span></span>
+            </p>
+            <!-- An early "yes". A guest who gave the address before can tell us with one click. -->
+            <p class="small plan-told" data-plan-told hidden={!coming}>You told us that you plan to come. Thank you!</p>
+            <p class="small plan-quick" data-plan-quick hidden={!hasAddress || coming}>
+              <button type="submit" class="as-link" form="plan-yes">Tell us that you plan to come.</button>{' '}
+              <span class="muted">You do not need to send your address again.</span>
             </p>
             <!-- An early "no": the guest can tell us now that they cannot come that weekend. -->
             <p class="small away-ask" data-away-ask hidden={away}>
@@ -235,6 +250,13 @@ Astro.response.headers.set('Cache-Control', 'no-store');
           Website <input name="website" tabindex="-1" autocomplete="off" />
         </label>
 
+        <!-- An early answer, not the RSVP. The box shows the answer that we have for the party. -->
+        <input type="hidden" name="planAsked" value="1" />
+        <label class="check">
+          <input type="checkbox" name="plan" value="yes" checked={coming} data-plan />
+          <span>We plan to come<small class="muted">Optional. {SOON}</small></span>
+        </label>
+
         <button class="button" type="submit">Send my address</button>
         <p class="muted small"><a href="/wedding/address" data-back>{adding ? 'Search for my name again.' : 'This is not my name.'}</a></p>
       </form>
@@ -258,6 +280,10 @@ Astro.response.headers.set('Cache-Control', 'no-store');
         <p class="muted small"><a href={`/wedding/address?code=${party?.code ?? ''}`} data-away-back>Go back to the address form.</a></p>
       </form>
       <!-- "Our plans changed: we can come." takes the answer back. -->
+      <!-- "Tell us that you plan to come." saves only that answer. -->
+      <form id="plan-yes" method="post" action="/api/plan-to-come" hidden>
+        <input type="hidden" name="code" value={party?.code ?? ''} />
+      </form>
       <form id="come-back" method="post" action="/api/cannot-come" hidden>
         <input type="hidden" name="code" value={party?.code ?? ''} />
         <input type="hidden" name="answer" value="yes" />
@@ -361,6 +387,12 @@ Astro.response.headers.set('Cache-Control', 'no-store');
   .away-ask a { color: var(--muted); }
   .away-told { color: #8a3a28; }
   .away-why { margin: 0; }
+  /* The early "yes": a box above the button, and a line at the top when we have the answer. */
+  .plan-told, .plan-quick { margin-top: -8px; }
+  .plan-told { color: var(--accent); }
+  .check { grid-template-columns: auto 1fr; align-items: start; gap: 12px; cursor: pointer; }
+  .check input { width: 20px; height: 20px; padding: 0; margin: 1px 0 0; accent-color: var(--accent); }
+  .check small { display: block; margin-top: 3px; }
   .as-link { background: none; border: 0; padding: 0; font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
   .ok { border-color: var(--accent); }
   .row { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 16px; }
@@ -502,10 +534,15 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     input.addEventListener('focus', room);
     window.visualViewport?.addEventListener('resize', room);
     const partyCode = () => parts.party.querySelector<HTMLInputElement>('[name=code]')!.value;
-    const showParty = (p: { code: string; name: string; hasAddress: boolean; away?: boolean }, awayStep = false) => {
+    const planBox = form.querySelector<HTMLInputElement>('[data-plan]')!;
+    const showParty = (p: { code: string; name: string; hasAddress: boolean; away?: boolean; coming?: boolean }, awayStep = false) => {
       clearError();
       // The same party in the "cannot come" card and in the form that takes that answer back.
-      for (const el of root.querySelectorAll<HTMLInputElement>('[data-away] [name=code], #come-back [name=code]')) el.value = p.code;
+      for (const el of root.querySelectorAll<HTMLInputElement>('[data-away] [name=code], #come-back [name=code], #plan-yes [name=code]')) el.value = p.code;
+      // "We plan to come": the box and the lines show the answer that we have.
+      planBox.checked = !!p.coming;
+      parts.party.querySelector<HTMLElement>('[data-plan-told]')!.hidden = !p.coming;
+      parts.party.querySelector<HTMLElement>('[data-plan-quick]')!.hidden = !p.hasAddress || !!p.coming;
       awayCard.querySelector<HTMLElement>('[data-away-name]')!.textContent = p.name;
       awayCard.querySelector<HTMLAnchorElement>('[data-away-back]')!.href = `${PAGE}?code=${encodeURIComponent(p.code)}`;
       parts.party.querySelector<HTMLAnchorElement>('[data-away-open]')!.href = `${PAGE}?code=${encodeURIComponent(p.code)}&away=1`;
@@ -522,6 +559,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     const showAdding = () => {
       clearError();
       parts.adding.querySelector<HTMLInputElement>('[name=last]')!.value = input.value.trim().slice(0, 60);
+      planBox.checked = false;
       if (eyebrow) eyebrow.textContent = 'Save the date';
       showForm('adding');
     };
