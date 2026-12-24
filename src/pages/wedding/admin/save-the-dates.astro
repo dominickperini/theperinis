@@ -268,7 +268,9 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
     if (!ok) { fail?.scrollIntoView({ block: 'center' }); return; }
     const was = row.classList.contains('is-sent');
     row.classList.toggle('is-sent', sent);
-    // A row that you change now stays in view, also when sent rows are hidden.
+    // The row that you changed last stays in view when sent rows are hidden, so that you can read
+    // the note and use Undo. The rows that you changed before it go away with the other sent rows.
+    document.querySelectorAll('.row.now').forEach((r) => r.classList.remove('now'));
     row.classList.add('now');
     const when = row.querySelector<HTMLElement>('.when');
     const btn = row.querySelector<HTMLButtonElement>('.toggle');
@@ -392,6 +394,8 @@ const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', {
     try { hide.checked = localStorage.getItem('std-hide-sent') === '1'; } catch { /* no storage */ }
     apply();
     hide.addEventListener('change', () => {
+      // A click on the box hides each sent row, also the ones that you sent on this visit.
+      document.querySelectorAll('.row.now').forEach((r) => r.classList.remove('now'));
       apply();
       try { localStorage.setItem('std-hide-sent', hide.checked ? '1' : '0'); } catch { /* no storage */ }
     });
